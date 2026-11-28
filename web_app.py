@@ -21,7 +21,8 @@ from export_manager import (
     export_sarif,
 )
 
-app = Flask(__name__, template_folder="templates")
+app = Flask(__name__, template_folder="templates", static_folder="static")
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 _JOBS: Dict[str, Dict[str, Any]] = {}
 _JOBS_LOCK = threading.Lock()
 _EXPORT_DIR = Path("reports") / "web_exports"
