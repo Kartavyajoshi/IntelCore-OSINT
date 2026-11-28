@@ -165,14 +165,26 @@ class DatabaseManager:
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            
+
+            # Clean up child rows if replacing an existing scan for this target
+            target = scan_data.get('target')
+            cursor.execute('SELECT id FROM scans WHERE target = ?', (target,))
+            existing = cursor.fetchone()
+            if existing:
+                old_id = existing[0]
+                for table in (
+                    'scan_results', 'vulnerabilities', 'email_breaches',
+                    'crawl_results', 'credentials', 'gov_records', 'correlations'
+                ):
+                    cursor.execute(f'DELETE FROM {table} WHERE scan_id = ?', (old_id,))
+
             cursor.execute('''
                 INSERT OR REPLACE INTO scans 
                 (target, timestamp, status, risk_score, risk_level, 
                  modules_completed, modules_total, report_file, dump_file)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
-                scan_data.get('target'),
+                target,
                 scan_data.get('timestamp'),
                 scan_data.get('scan_status'),
                 scan_data.get('risk_score', {}).get('score'),
@@ -272,32 +284,41 @@ class DatabaseManager:
             return None
     
     def get_scan(self, target: str) -> Optional[Dict[str, Any]]:
-        """Retrieve scan from database"""
+        """Retrieve scan from database by target."""
+        return self._get_scan_where('target = ?', (target,))
+
+    def get_scan_by_id(self, scan_id: int) -> Optional[Dict[str, Any]]:
+        """Retrieve scan from database by ID."""
+        return self._get_scan_where('id = ?', (scan_id,))
+
+    def _get_scan_where(self, clause: str, params: tuple) -> Optional[Dict[str, Any]]:
+        """Retrieve a scan and its module results matching a WHERE clause."""
         if not self.enabled:
             return None
-        
+
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            
-            cursor.execute('SELECT * FROM scans WHERE target = ?', (target,))
+
+            cursor.execute(f'SELECT * FROM scans WHERE {clause}', params)
             row = cursor.fetchone()
-            
+
             if row:
                 columns = [description[0] for description in cursor.description]
                 scan = dict(zip(columns, row))
-                
-                # Get associated results
-                cursor.execute('SELECT module_name, data FROM scan_results WHERE scan_id = ?', 
-                              (scan['id'],))
-                scan['modules'] = {row[0]: json.loads(row[1]) for row in cursor.fetchall()}
-                
+
+                cursor.execute(
+                    'SELECT module_name, data FROM scan_results WHERE scan_id = ?',
+                    (scan['id'],),
+                )
+                scan['modules'] = {r[0]: json.loads(r[1]) for r in cursor.fetchall()}
+
                 conn.close()
                 return scan
-            
+
             conn.close()
             return None
-        
+
         except Exception as e:
             logger.error(f"[DB ERROR] Failed to retrieve scan: {e}")
             return None

@@ -95,6 +95,31 @@ except ImportError as e:
     logger.warning(f"[WARN] phone_osint_platform not available: {e}")
     phone_osint_platform = None
 
+# v2 OSINT modules – imported with graceful fallback
+try:
+    from github_osint import github_osint_scan
+except ImportError as e:
+    logger.warning(f"[WARN] github_osint not available: {e}")
+    github_osint_scan = None
+
+try:
+    from cloud_bucket_enum import cloud_bucket_enum
+except ImportError as e:
+    logger.warning(f"[WARN] cloud_bucket_enum not available: {e}")
+    cloud_bucket_enum = None
+
+try:
+    from js_endpoint_scanner import js_endpoint_scanner
+except ImportError as e:
+    logger.warning(f"[WARN] js_endpoint_scanner not available: {e}")
+    js_endpoint_scanner = None
+
+try:
+    from bgp_asn_intel import bgp_asn_intel
+except ImportError as e:
+    logger.warning(f"[WARN] bgp_asn_intel not available: {e}")
+    bgp_asn_intel = None
+
 class ScanOrchestrator:
     """Orchestrates enhanced OSINT scans with robust error handling"""
     
@@ -189,6 +214,22 @@ class ScanOrchestrator:
                 'whois_extended': lambda: self._cached_call('whois_ext', domain, 
                                                            whois_extended, domain),
             }
+            if github_osint_scan and self.config.scan.enable_github_osint:
+                free_modules['github_osint'] = lambda: self._cached_call(
+                    'github_osint', domain, github_osint_scan, domain
+                )
+            if cloud_bucket_enum and self.config.scan.enable_cloud_buckets:
+                free_modules['cloud_buckets'] = lambda: self._cached_call(
+                    'cloud_buckets', domain, cloud_bucket_enum, domain
+                )
+            if js_endpoint_scanner and self.config.scan.enable_js_endpoints:
+                free_modules['js_endpoints'] = lambda: self._cached_call(
+                    'js_endpoints', domain, js_endpoint_scanner, domain
+                )
+            if bgp_asn_intel and self.config.scan.enable_bgp_asn:
+                free_modules['bgp_asn'] = lambda: self._cached_call(
+                    'bgp_asn', domain, bgp_asn_intel, domain
+                )
             
             results['modules_total'] = len(free_modules)
             
@@ -427,6 +468,24 @@ class ScanOrchestrator:
             modules['gov_data'] = lambda: run_gov_data_scan(
                 domain, ip_list, company_name=None
             )
+
+        # v2 OSINT Modules
+        if github_osint_scan and self.config.scan.enable_github_osint:
+            modules['github_osint'] = lambda: self._cached_call(
+                'github_osint', domain, github_osint_scan, domain
+            )
+        if cloud_bucket_enum and self.config.scan.enable_cloud_buckets:
+            modules['cloud_buckets'] = lambda: self._cached_call(
+                'cloud_buckets', domain, cloud_bucket_enum, domain
+            )
+        if js_endpoint_scanner and self.config.scan.enable_js_endpoints:
+            modules['js_endpoints'] = lambda: self._cached_call(
+                'js_endpoints', domain, js_endpoint_scanner, domain
+            )
+        if bgp_asn_intel and self.config.scan.enable_bgp_asn:
+            modules['bgp_asn'] = lambda: self._cached_call(
+                'bgp_asn', domain, bgp_asn_intel, domain
+            )
         
         return modules
 
@@ -526,158 +585,12 @@ class ScanOrchestrator:
             return {'status': 'error', 'message': str(e)}
     
     def calculate_risk_score(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Calculate composite risk score from all modules"""
-        score = 0
-        factors = []
-
-        try:
-            # 1. WAF Detection
-            waf_results = data.get('waf', {}).get('results', [])
-            unprotected = sum(1 for r in waf_results if not r.get('has_waf'))
-            if unprotected > 0:
-                score += 25
-                factors.append(f"[WARN] {unprotected} endpoint(s) without WAF protection")
-
-            # 2. Breaches (LeakCheck)
-            breaches = data.get('breaches', {}).get('results', [])
-            pwned = [b for b in breaches if b.get('is_pwned')]
-            if pwned:
-                critical_count = sum(1 for b in pwned if b.get('risk_level') == 'CRITICAL')
-                score += min(critical_count * 10, 20)
-                factors.append(f"[CRITICAL] {len(pwned)} compromised credential(s)")
-
-            # 3. Credential Intelligence
-            cred = data.get('credential_intel', {})
-            if isinstance(cred, dict):
-                analysis = cred.get('analysis', {})
-                if analysis.get('password_leaks_found'):
-                    score += 20
-                    factors.append("[WARN] Password leaks confirmed in breach databases")
-                elif analysis.get('total_breaches', 0) > 0:
-                    score += 10
-                    factors.append(f"[INFO] {analysis['total_breaches']} breach(es) in HIBP")
-
-            # 4. Open Directories
-            dirs = data.get('directories', {}).get('scan_summary', {})
-            critical_dirs = dirs.get('critical_directories', 0)
-            if critical_dirs > 0:
-                score += min(critical_dirs * 8, 15)
-                factors.append(f"[WARN] {critical_dirs} critical directories exposed")
-
-            # 5. Dark web findings
-            crawler = data.get('crawler', {})
-            if isinstance(crawler, dict):
-                dark = crawler.get('dark_web', {})
-                dark_findings = dark.get('total_findings', 0)
-                if dark_findings > 0:
-                    score += min(dark_findings * 5, 15)
-                    factors.append(f"[WARN] {dark_findings} dark web mention(s)")
-
-            # 6. Gov threat intel (legacy)
-            gov = data.get('gov_data', {})
-            if isinstance(gov, dict):
-                threat = gov.get('threat_intel', {})
-                t_score = threat.get('threat_score', 0)
-                if t_score > 0:
-                    score += min(t_score, 10)
-                    factors.append(f"[INFO] Govt threat intel score: {t_score}")
-
-            # 7. Domain Age
-            whois_data = data.get('whois', {})
-            created_date = whois_data.get('dates', {}).get('created', '')
-            if created_date and created_date != 'N/A':
-                try:
-                    created = datetime.datetime.strptime(created_date, '%Y-%m-%d')
-                    age_days = (datetime.datetime.now() - created).days
-                    if age_days < 365:
-                        score += 5
-                        factors.append("[INFO] Domain is less than 1 year old")
-                except Exception:
-                    pass
-
-            # ── NEW RISK METRICS ──────────────────────────────────────────────
-
-            # 8. DNS Security Grade
-            dns_sec = data.get('dns_security', {})
-            if isinstance(dns_sec, dict):
-                grade = dns_sec.get('security_grade', '')
-                sec_score = dns_sec.get('security_score', 100)
-                critical_issues = dns_sec.get('critical_issues_count', 0)
-                if grade in ('F', 'D'):
-                    added = min(critical_issues * 8, 20)
-                    score += added
-                    factors.append(f"[CRITICAL] DNS security grade {grade} – {critical_issues} critical issue(s)")
-                elif grade == 'C':
-                    score += 8
-                    factors.append(f"[WARN] DNS security grade C – hardening recommended")
-                elif grade == 'B':
-                    factors.append(f"[INFO] DNS security grade B – minor gaps detected")
-
-            # 9. Community Threat Intelligence Blocklists
-            threat_intel = data.get('threat_intel', {})
-            if isinstance(threat_intel, dict):
-                ti_score = threat_intel.get('threat_score', 0)
-                blocklist_hits = threat_intel.get('blocklist_hits', 0)
-                ti_level = threat_intel.get('threat_level', 'CLEAN')
-                if ti_level in ('CRITICAL', 'HIGH'):
-                    score += min(ti_score // 2, 20)
-                    factors.append(
-                        f"[CRITICAL] Threat intel: {blocklist_hits} blocklist hit(s), level={ti_level}"
-                    )
-                elif ti_level == 'MEDIUM':
-                    score += min(ti_score // 3, 10)
-                    factors.append(f"[WARN] Threat intel: {blocklist_hits} blocklist hit(s)")
-                elif blocklist_hits > 0:
-                    factors.append(f"[INFO] Threat intel: {blocklist_hits} minor blocklist mention(s)")
-
-            # 10. Subdomain Takeover Vulnerabilities
-            takeover = data.get('subdomain_takeover', {})
-            if isinstance(takeover, dict):
-                vuln_count = takeover.get('summary', {}).get('vulnerable', 0)
-                dangling_count = takeover.get('summary', {}).get('dangling_cnames', 0)
-                if vuln_count > 0:
-                    score += min(vuln_count * 15, 25)
-                    factors.append(
-                        f"[CRITICAL] {vuln_count} subdomain(s) confirmed vulnerable to takeover"
-                    )
-                elif dangling_count > 0:
-                    score += min(dangling_count * 8, 15)
-                    factors.append(
-                        f"[WARN] {dangling_count} dangling CNAME(s) at risk of takeover"
-                    )
-
-            # 11. Sensitive Metadata Findings
-            metadata = data.get('metadata', {})
-            if isinstance(metadata, dict):
-                sensitive = len(metadata.get('sensitive_findings', []))
-                gps_found = metadata.get('summary', {}).get('gps_coordinates_found', 0)
-                if gps_found > 0:
-                    score += min(gps_found * 5, 10)
-                    factors.append(f"[WARN] GPS coordinates embedded in {gps_found} public file(s)")
-                elif sensitive > 0:
-                    score += min(sensitive * 3, 8)
-                    factors.append(f"[INFO] {sensitive} file(s) contain sensitive metadata")
-
-            # ─────────────────────────────────────────────────────────────────
-
-            if not factors:
-                factors.append("[OK] No significant risk factors detected")
-
-            risk_level = (
-                'CRITICAL' if score >= 70 else
-                'HIGH'     if score >= 50 else
-                'MEDIUM'   if score >= 30 else
-                'LOW'
-            )
-
-            return {
-                'score': min(score, 100),
-                'level': risk_level,
-                'factors': factors[:12]  # Show up to 12 factors now
-            }
-        except Exception as e:
-            logger.error(f"[RISK CALCULATION ERROR] {e}")
-            return {'score': 0, 'level': 'LOW', 'factors': ['Unable to calculate']}
+        """Calculate composite risk score from all modules."""
+        from calculate_risk import calculate_risk_score as compute_risk
+        result = compute_risk(data)
+        if 'Unable to calculate' in str(result.get('factors', [])):
+            logger.error(f"[RISK CALCULATION ERROR] {result['factors'][0]}")
+        return result
     
     def run_full_scan(self, domain: str, api_keys: Dict[str, str] = None, progress_callback=None) -> Dict[str, Any]:
         """Execute complete OSINT scan with all modules

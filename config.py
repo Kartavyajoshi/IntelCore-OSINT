@@ -63,6 +63,12 @@ class ScanConfig:
     enable_email_osint: bool = True          # Email account presence & reputation
     enable_phone_osint: bool = True          # Phone number intelligence & reputation
 
+    # v2 OSINT Module Flags
+    enable_github_osint: bool = True         # GitHub org/repo recon & .git exposure
+    enable_cloud_buckets: bool = True        # AWS S3 / Azure Blob / GCP bucket discovery
+    enable_js_endpoints: bool = True         # JS bundle API route & secret scanner
+    enable_bgp_asn: bool = True              # BGP prefix & ASN network intelligence
+
 @dataclass
 class CrawlerConfig:
     """Web Crawler Configuration"""

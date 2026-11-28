@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IntelCore OSINT v2 — Web Dashboard</title>
+  <style>
+    :root { --bg:#090d16; --panel:#111827; --border:#1f2937; --text:#e5e7eb; --muted:#9ca3af; --accent:#38bdf8; --danger:#ef4444; --warn:#f59e0b; --ok:#22c55e; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:16px 24px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+    .brand { font-size:18px; font-weight:700; letter-spacing:.5px; color:var(--accent); }
+    main { max-width:1200px; margin:24px auto; padding:0 20px; display:grid; gap:20px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:18px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    input, select, button { padding:10px 14px; border-radius:8px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:14px; }
+    input { flex:1; min-width:220px; }
+    button { background:var(--accent); color:#04121d; font-weight:600; cursor:pointer; border:none; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+    .metric { font-size:28px; font-weight:700; margin-top:6px; }
+    .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#1e293b; }
+    .CRITICAL,.HIGH { color:var(--danger); } .MEDIUM { color:var(--warn); } .LOW { color:var(--ok); }
+    ul { margin:8px 0 0; padding-left:18px; color:var(--muted); }
+    .exports a { display:inline-block; margin-right:8px; margin-top:8px; padding:6px 12px; background:#1e293b; color:var(--accent); text-decoration:none; border-radius:6px; font-size:13px; }
+    svg { width:100%; height:340px; background:#070b14; border-radius:8px; border:1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">IntelCore OSINT v2.0</div>
+    <span class="pill">Autonomous Recon &amp; Threat Intelligence</span>
+  </header>
+  <main>
+    <section class="card">
+      <div class="row">
+        <input id="target" placeholder="Enter target domain (e.g., example.com)" />
+        <select id="mode">
+          <option value="free">Free OSINT Scan (No API Keys)</option>
+          <option value="full">Full Deep Scan</option>
+        </select>
+        <button id="scanBtn" onclick="launchScan()">Launch Scan</button>
+      </div>
+      <p id="statusText" style="color:var(--muted);margin:10px 0 0;">Ready.</p>
+    </section>
+
+    <section class="grid" id="summaryGrid" style="display:none;">
+      <div class="card">
+        <div style="color:var(--muted)">Risk Score</div>
+        <div class="metric" id="riskScore">0/100</div>
+        <span class="pill" id="riskLevel">LOW</span>
+      </div>
+      <div class="card">
+        <div style="color:var(--muted)">Modules Completed</div>
+        <div class="metric" id="modulesCount">0/0</div>
+      </div>
+      <div class="card">
+        <div style="color:var(--muted)">Exports</div>
+        <div class="exports" id="exportLinks"></div>
+      </div>
+    </section>
+
+    <section class="card" id="factorsCard" style="display:none;">
+      <strong>Risk Factors</strong>
+      <ul id="factorsList"></ul>
+    </section>
+
+    <section class="card" id="graphCard" style="display:none;">
+      <strong>Entity Relationship Graph</strong>
+      <svg id="entityGraph" style="margin-top:12px;"></svg>
+    </section>
+
+    <section class="card">
+      <strong>Recent Scan History</strong>
+      <ul id="historyList"></ul>
+    </section>
+  </main>
+
+  <script>
+    async function loadHistory() {
+      const res = await fetch('/api/history');
+      const data = await res.json();
+      const ul = document.getElementById('historyList');
+      ul.innerHTML = (data.scans || []).slice(0, 10).map(s =>
+        `<li><strong>${s.target}</strong> — ${s.risk_score ?? 0}/100 (${s.risk_level ?? 'LOW'}) &bull; ${s.timestamp ?? ''}</li>`
+      ).join('') || '<li>No previous scans recorded.</li>';
+    }
+
+    async function launchScan() {
+      const target = document.getElementById('target').value.trim();
+      const mode = document.getElementById('mode').value;
+      if (!target) return;
+      document.getElementById('scanBtn').disabled = true;
+      document.getElementById('statusText').textContent = `Scanning ${target} (${mode})...`;
+
+      const res = await fetch('/api/scan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({target, mode})
+      });
+      const job = await res.json();
+      if (!res.ok) {
+        document.getElementById('statusText').textContent = job.error || 'Failed to start scan';
+        document.getElementById('scanBtn').disabled = false;
+        return;
+      }
+      pollJob(job.job_id);
+    }
+
+    async function pollJob(jobId) {
+      const res = await fetch(`/api/scan/${jobId}`);
+      const job = await res.json();
+      if (job.status === 'running') {
+        setTimeout(() => pollJob(jobId), 2000);
+        return;
+      }
+      document.getElementById('scanBtn').disabled = false;
+      document.getElementById('statusText').textContent = `Scan ${job.status}.`;
+      if (job.results) renderResults(jobId, job.results, job.graph || {nodes:[], edges:[]});
+      loadHistory();
+    }
+
+    function renderResults(jobId, results, graph) {
+      document.getElementById('summaryGrid').style.display = 'grid';
+      document.getElementById('factorsCard').style.display = 'block';
+      document.getElementById('graphCard').style.display = 'block';
+
+      const risk = results.risk_score || {score: 0, level: 'LOW', factors: []};
+      document.getElementById('riskScore').textContent = `${risk.score}/100`;
+      const lvl = document.getElementById('riskLevel');
+      lvl.textContent = risk.level;
+      lvl.className = `pill ${risk.level}`;
+      document.getElementById('modulesCount').textContent = `${results.modules_completed || 0}/${results.modules_total || 0}`;
+      document.getElementById('factorsList').innerHTML = (risk.factors || []).map(f => `<li>${f}</li>`).join('');
+      document.getElementById('exportLinks').innerHTML = ['json','md','csv','sarif','graph']
+        .map(f => `<a href="/api/export/${jobId}/${f}">${f.toUpperCase()}</a>`).join('');
+
+      drawGraph(graph);
+    }
+
+    function drawGraph(graph) {
+      const svg = document.getElementById('entityGraph');
+      svg.innerHTML = '';
+      const W = svg.clientWidth || 800, H = 340, cx = W / 2, cy = H / 2;
+      const pos = {};
+      (graph.nodes || []).forEach((n, i) => {
+        if (i === 0) pos[n.id] = {x: cx, y: cy};
+        else {
+          const a = (2 * Math.PI * i) / Math.max(1, graph.nodes.length - 1);
+          pos[n.id] = {x: cx + 130 * Math.cos(a), y: cy + 120 * Math.sin(a)};
+        }
+      });
+      (graph.edges || []).forEach(e => {
+        const s = pos[e.source], t = pos[e.target];
+        if (!s || !t) return;
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', s.x); line.setAttribute('y1', s.y);
+        line.setAttribute('x2', t.x); line.setAttribute('y2', t.y);
+        line.setAttribute('stroke', '#334155');
+        svg.appendChild(line);
+      });
+      (graph.nodes || []).forEach(n => {
+        const p = pos[n.id];
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('cx', p.x); c.setAttribute('cy', p.y);
+        c.setAttribute('r', n.group === 'domain' ? 12 : 7);
+        c.setAttribute('fill', n.risk === 'CRITICAL' ? '#ef4444' : '#38bdf8');
+        const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('x', p.x + 10); txt.setAttribute('y', p.y + 4);
+        txt.setAttribute('fill', '#cbd5e1'); txt.setAttribute('font-size', '11');
+        txt.textContent = n.label;
+        svg.appendChild(c); svg.appendChild(txt);
+      });
+    }
+
+    loadHistory();
+  </script>
+</body>
+</html>

@@ -36,9 +36,25 @@ pip install -r requirements.txt
 copy .env.example .env
 # Edit .env with your API keys
 
-# 5. Launch the platform
+# 5. Launch the Desktop GUI, Web Dashboard, or CLI
 python gui.py
+python cli.py web --port 5000
+python cli.py scan example.com --mode free --format json,md,csv,sarif,graph
 ```
+
+---
+
+## 🆕 What's New in v2.0
+
+- **4 New OSINT Modules (Zero API Keys Required):**
+  - `github_osint.py`: GitHub org/repo recon, secret keyword indicators, and live `/.git/HEAD` exposure checks
+  - `cloud_bucket_enum.py`: Concurrent AWS S3, Azure Blob, and GCP Storage bucket discovery
+  - `js_endpoint_scanner.py`: Client-side JS bundle crawling for hidden API routes and hardcoded tokens
+  - `bgp_asn_intel.py`: Team Cymru DNS + RDAP BGP prefix and ASN mapping
+- **CLI Runner (`cli.py`):** Headless scanning, single-module execution, SQLite history, and multi-format exports
+- **Flask Web Dashboard (`web_app.py`):** Browser-based scan launcher, live job polling, and interactive SVG entity graph
+- **Multi-Format Exports (`functions/export_manager.py`):** JSON, Markdown, CSV, **SARIF v2.1.0**, and standalone interactive Entity Graph HTML
+- **Unified Risk Engine (`functions/calculate_risk.py`):** Consolidated 0–100 scoring with per-category breakdown and `pytest` coverage (`tests/test_v2_suite.py`)
 
 ---
 

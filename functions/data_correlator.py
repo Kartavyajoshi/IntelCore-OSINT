@@ -108,6 +108,15 @@ def _identify_security_gaps(data: Dict) -> List[Dict]:
         pwned = [r for r in breaches.get('results', []) if r.get('is_pwned')]
         if pwned:
             gaps.append({'category': 'Credential Exposure', 'severity': 'CRITICAL', 'finding': f'{len(pwned)} email(s) in breaches'})
+    cloud = data.get('cloud_buckets', {})
+    if isinstance(cloud, dict) and cloud.get('public_listable_count', 0) > 0:
+        gaps.append({'category': 'Cloud Storage', 'severity': 'CRITICAL', 'finding': f"{cloud['public_listable_count']} public listable cloud bucket(s)"})
+    gh = data.get('github_osint', {})
+    if isinstance(gh, dict) and gh.get('git_exposed'):
+        gaps.append({'category': 'Source Exposure', 'severity': 'CRITICAL', 'finding': 'Exposed .git directory accessible over HTTP/HTTPS'})
+    js_scan = data.get('js_endpoints', {})
+    if isinstance(js_scan, dict) and js_scan.get('potential_secrets'):
+        gaps.append({'category': 'Client Secrets', 'severity': 'CRITICAL', 'finding': f"{len(js_scan['potential_secrets'])} potential secret(s) in client JS"})
     return gaps
 
 def _map_attack_surface(data: Dict) -> Dict[str, Any]:
