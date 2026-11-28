@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/console.css?v=4">
+  <link rel="stylesheet" href="/static/css/console.css?v=5">
 </head>
 <body>
 <div class="app-shell">
@@ -24,70 +24,30 @@
     </div>
 
     <nav class="sidebar-nav">
-      <div class="nav-section-label">Intelligence</div>
+      <div class="nav-section-label">Workspace</div>
       <div class="nav-item active" data-module="workbench" onclick="switchModule('workbench')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           <span class="hide-collapsed">Workbench</span>
         </div>
-        <span class="nav-badge hide-collapsed" id="badgeWorkbench">3</span>
+        <span class="nav-badge hide-collapsed" id="badgeWorkbench">2</span>
       </div>
-      <div class="nav-item" data-module="radar" onclick="switchModule('radar')">
-        <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-          <span class="hide-collapsed">BGP &amp; ASN Radar</span>
-        </div>
-        <span class="nav-badge alert hide-collapsed" id="badgeRadar">4</span>
-      </div>
-      <div class="nav-item" data-module="surface" onclick="switchModule('surface')">
+      <div class="nav-item" data-module="quick" onclick="switchModule('quick')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span class="hide-collapsed">Attack Surface</span>
+          <span class="hide-collapsed">OSINT Modules</span>
         </div>
-        <span class="nav-badge hide-collapsed" id="badgeSurface">5</span>
       </div>
-      <div class="nav-item" data-module="feeds" onclick="switchModule('feeds')">
+      <div class="nav-item" data-module="history" onclick="switchModule('history')">
         <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span class="hide-collapsed">Threat Feeds &amp; IOCs</span>
-        </div>
-        <span class="nav-badge hide-collapsed" id="badgeFeeds">5</span>
-      </div>
-
-      <div class="nav-section-label">Operations</div>
-      <div class="nav-item" data-module="watchlists" onclick="switchModule('watchlists')">
-        <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-          <span class="hide-collapsed">Watchlists</span>
-        </div>
-        <span class="nav-badge hide-collapsed" id="badgeWatchlists">5</span>
-      </div>
-      <div class="nav-item" data-module="cases" onclick="switchModule('cases')">
-        <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span class="hide-collapsed">Cases &amp; Reports</span>
-        </div>
-        <span class="nav-badge hide-collapsed" id="badgeCases">3</span>
-      </div>
-      <div class="nav-item" data-module="audit" onclick="switchModule('audit')">
-        <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
-          <span class="hide-collapsed">Audit &amp; History</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          <span class="hide-collapsed">History &amp; Exports</span>
         </div>
       </div>
-
-      <div class="nav-section-label">Platform</div>
       <div class="nav-item" data-module="sources" onclick="switchModule('sources')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-          <span class="hide-collapsed">Data Sources</span>
-        </div>
-        <span class="nav-badge hide-collapsed">9</span>
-      </div>
-      <div class="nav-item" data-module="settings" onclick="switchModule('settings')">
-        <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span class="hide-collapsed">Settings</span>
+          <span class="hide-collapsed">System &amp; Sources</span>
         </div>
       </div>
     </nav>
@@ -96,7 +56,7 @@
       <div class="avatar">KJ</div>
       <div class="analyst-meta hide-collapsed">
         <div class="analyst-name">K. Joshi</div>
-        <div class="analyst-role"><span class="status-dot" id="apiDot"></span><span id="apiText">Lead Analyst · Online</span></div>
+        <div class="analyst-role"><span class="status-dot" id="hdrDot"></span><span id="hdrStatus">Online</span></div>
       </div>
     </div>
   </aside>
@@ -108,20 +68,15 @@
       <div class="header-left">
         <button class="icon-btn mobile-menu-btn" onclick="toggleMobileDrawer()">☰</button>
         <div class="breadcrumb" id="breadcrumb">
-          <span>Intelligence</span><span>/</span><span class="current">Workbench</span>
+          <span>Workspace</span><span>/</span><span class="current">Workbench</span>
         </div>
       </div>
       <div class="header-right">
         <button class="cmd-trigger" onclick="openCmdPalette()">
-          <span>Search modules, tabs, or targets...</span>
+          <span>Search...</span>
           <span class="kbd">⌘K</span>
         </button>
-        <button class="btn btn-primary" onclick="newInvestigationTab()">+ New Investigation</button>
         <button class="btn" onclick="exportActiveTabJson()">Export JSON</button>
-        <div class="sys-status">
-          <span class="status-dot" id="hdrDot"></span>
-          <span class="mono" id="hdrStatus">LIVE</span>
-        </div>
       </div>
     </header>
 
@@ -131,48 +86,34 @@
       <section class="module-view active" id="view-workbench">
         <div class="tab-strip">
           <div class="tab-list" id="wbTabList"></div>
-          <div class="tab-utils">
-            <span class="mono" style="font-size:11px;color:var(--text-muted);" id="wbTabCount">3 tabs</span>
-            <button class="btn btn-sm" onclick="duplicateActiveTab()">Duplicate</button>
-            <button class="btn btn-sm" onclick="closeOtherTabs()">Close Others</button>
-          </div>
         </div>
 
         <div class="query-bar">
           <div class="input-icon-wrap">
             <span class="in-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
-            <input class="input mono" id="wbTargetInput" placeholder="Enter target domain, IPv4/IPv6, or ASN — e.g. api.nexus-corp.io" />
-            <button class="in-clear" title="Clear input" onclick="document.getElementById('wbTargetInput').value='';document.getElementById('wbTargetInput').focus();">×</button>
+            <input class="input mono" id="wbTargetInput" placeholder="Enter domain, IPv4, or ASN (e.g. example.com, AS13335)" />
+            <button class="in-clear" title="Clear" onclick="document.getElementById('wbTargetInput').value='';document.getElementById('wbTargetInput').focus();">×</button>
           </div>
           <select class="select" id="wbModuleSelect">
             <option value="bgp">BGP &amp; ASN Intelligence</option>
-            <option value="dns_security">DNS &amp; Subdomains</option>
-            <option value="cloud">Cloud Storage Enum</option>
+            <option value="dns_security">DNS Security Audit</option>
+            <option value="cloud">Cloud Bucket Enum</option>
             <option value="github">GitHub &amp; .git Recon</option>
             <option value="js">JS &amp; API Endpoints</option>
             <option value="takeover">Subdomain Takeover</option>
-            <option value="threat_intel">Threat Intel &amp; Feeds</option>
+            <option value="threat_intel">Threat Intelligence</option>
             <option value="full_free">Full Recon (Free OSINT)</option>
           </select>
           <button class="btn btn-primary" id="wbRunBtn" onclick="runActiveTabScan()">▶ Run Analysis</button>
-          <button class="btn" onclick="refreshActiveTab()">Refresh</button>
         </div>
 
         <div class="progress-track"><div class="progress-fill" id="wbProgressBar"></div></div>
         <div class="live-telemetry">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span id="wbTelemetryMsg" class="mono">Ready — select a target and analysis module.</span>
-            <span id="wbTelemetryPct" class="mono" style="color:var(--sev-safe);">0%</span>
-          </div>
-          <div class="quick-chips">
-            <span style="font-size:11px;">Quick:</span>
-            <span class="quick-chip" onclick="quickFillTarget('api.nexus-corp.io')">api.nexus-corp.io</span>
-            <span class="quick-chip" onclick="quickFillTarget('45.142.212.61')">45.142.212.61</span>
-            <span class="quick-chip" onclick="quickFillTarget('AS20940')">AS20940</span>
-          </div>
+          <span id="wbTelemetryMsg" class="mono">Ready — enter a target and click Run Analysis.</span>
+          <span id="wbTelemetryPct" class="mono" style="color:var(--sev-safe);">0%</span>
         </div>
 
-        <!-- 5-Column Target Summary Strip -->
+        <!-- 5-Column Target Summary Card -->
         <div class="summary-strip" id="wbSummaryStrip"></div>
 
         <!-- 4 Sub-Tabs -->
@@ -186,22 +127,12 @@
         <div class="scroll-pane" id="wbSubContent"></div>
       </section>
 
-      <!-- 2. BGP & ASN Radar -->
-      <section class="module-view" id="view-radar"><div class="scroll-pane" id="radarPane"></div></section>
-      <!-- 3. Attack Surface -->
-      <section class="module-view" id="view-surface"><div class="scroll-pane" id="surfacePane"></div></section>
-      <!-- 4. Threat Feeds & IOCs -->
-      <section class="module-view" id="view-feeds"><div class="scroll-pane" id="feedsPane"></div></section>
-      <!-- 5. Watchlists -->
-      <section class="module-view" id="view-watchlists"><div class="scroll-pane" id="watchlistsPane"></div></section>
-      <!-- 6. Cases & Reports -->
-      <section class="module-view" id="view-cases"><div class="scroll-pane" id="casesPane"></div></section>
-      <!-- 7. Audit & History -->
-      <section class="module-view" id="view-audit"><div class="scroll-pane" id="auditPane"></div></section>
-      <!-- 8. Data Sources -->
+      <!-- 2. OSINT Modules -->
+      <section class="module-view" id="view-quick"><div class="scroll-pane" id="quickPane"></div></section>
+      <!-- 3. History & Exports -->
+      <section class="module-view" id="view-history"><div class="scroll-pane" id="historyPane"></div></section>
+      <!-- 4. System & Sources -->
       <section class="module-view" id="view-sources"><div class="scroll-pane" id="sourcesPane"></div></section>
-      <!-- 9. Settings -->
-      <section class="module-view" id="view-settings"><div class="scroll-pane" id="settingsPane"></div></section>
     </main>
   </div>
 </div>
@@ -209,34 +140,14 @@
 <!-- Command Palette Modal (⌘K) -->
 <div class="modal-backdrop" id="cmdModal" onclick="if(event.target===this)closeCmdPalette()">
   <div class="modal-box">
-    <input class="cmd-input" id="cmdInput" placeholder="Type a command, module, tab, or target (e.g. scan example.com)..." oninput="renderCmdItems()" />
+    <input class="cmd-input" id="cmdInput" placeholder="Jump to view, switch tab, or type a domain to scan..." oninput="renderCmdItems()" />
     <div class="cmd-list" id="cmdList"></div>
-  </div>
-</div>
-
-<!-- Add Monitor Modal -->
-<div class="modal-backdrop" id="monitorModal" onclick="if(event.target===this)closeMonitorModal()">
-  <div class="modal-box" style="padding:16px;">
-    <div style="font-weight:600;font-size:14px;margin-bottom:12px;">Add Watchlist Monitor</div>
-    <div style="display:grid;gap:10px;">
-      <input class="input mono" id="monTarget" placeholder="Asset (e.g. api.nexus-corp.io or AS13335)" />
-      <select class="select" id="monType">
-        <option value="BGP Prefix Hijack">BGP Prefix Hijack</option>
-        <option value="Certificate Transparency">Certificate Transparency</option>
-        <option value="Cloud Bucket Exposure">Cloud Bucket Exposure</option>
-        <option value="Subdomain Takeover">Subdomain Takeover</option>
-      </select>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-        <button class="btn" onclick="closeMonitorModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="saveNewMonitor()">Add Monitor</button>
-      </div>
-    </div>
   </div>
 </div>
 
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=4"></script>
+<script src="/static/js/console.js?v=5"></script>
 </body>
 </html>
