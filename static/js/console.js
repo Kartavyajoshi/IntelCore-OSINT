@@ -304,6 +304,12 @@
     renderWorkbench();
   };
 
+  window.quickFillTarget = function (val) {
+    const inp = document.getElementById("wbTargetInput");
+    inp.value = val;
+    inp.focus();
+  };
+
   window.clearActiveTab = function () {
     const tab = getActiveTab();
     tab.findings = [];
@@ -490,7 +496,11 @@
 
   /* ─── Sub-Tab 1: Risk Factors (60/40 Master-Detail) ─── */
   function renderRiskSubTab(tab, pane) {
-    const filtered = tab.findings.filter(f => tab.sevFilter === "ALL" || f.sev === tab.sevFilter);
+    const q = (tab.findingQuery || "").toLowerCase();
+    const filtered = tab.findings.filter(f =>
+      (tab.sevFilter === "ALL" || f.sev === tab.sevFilter) &&
+      (!q || f.title.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q))
+    );
     const selected = filtered[tab.selectedFindingIdx] || filtered[0] || null;
     const pills = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"].map(sv =>
       `<button class="pill-btn ${tab.sevFilter === sv ? "active" : ""}" onclick="setSevFilter('${sv}')">${sv}</button>`
@@ -498,11 +508,11 @@
 
     const rowsHtml = filtered.length ? filtered.map((f, idx) => `
       <tr class="clickable ${selected === f ? "selected" : ""}" onclick="selectFinding(${idx})">
+        <td class="mono" style="color:var(--text-muted);">IC-${String(idx + 101).padStart(3, "0")}</td>
         <td><span class="${sevBadgeClass(f.sev)}">${f.sev}</span></td>
         <td style="color:var(--text-primary);font-weight:500;">${f.title}</td>
         <td>${f.cat}</td>
         <td class="mono">${f.conf}</td>
-        <td class="mono">${f.detected}</td>
       </tr>`).join("") : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">No findings match this filter.</td></tr>`;
 
     const routeRows = tab.routes.length ? tab.routes.map(r => `
@@ -540,11 +550,11 @@
         <div style="display:grid;gap:12px;">
           <div class="panel">
             <div class="panel-header">
-              <span class="panel-title">Findings (${filtered.length})</span>
               <div class="filter-row">${pills}</div>
+              <input class="input mono" style="width:190px;padding:4px 8px;font-size:11.5px;" placeholder="Filter findings..." value="${tab.findingQuery || ""}" oninput="setFindingQuery(this.value)" />
             </div>
             <table class="data-table">
-              <thead><tr><th>Severity</th><th>Finding</th><th>Category</th><th>Confidence / CVSS</th><th>Detected</th></tr></thead>
+              <thead><tr><th>Rule ID</th><th>Severity</th><th>Finding</th><th>Category</th><th>Conf.</th></tr></thead>
               <tbody>${rowsHtml}</tbody>
             </table>
           </div>
@@ -561,6 +571,7 @@
   }
 
   window.setSevFilter = function (sv) { const t = getActiveTab(); t.sevFilter = sv; t.selectedFindingIdx = 0; renderSubTabContent(t); };
+  window.setFindingQuery = function (q) { const t = getActiveTab(); t.findingQuery = q; t.selectedFindingIdx = 0; renderSubTabContent(t); };
   window.selectFinding = function (idx) { const t = getActiveTab(); t.selectedFindingIdx = idx; renderSubTabContent(t); };
   window.toggleRoutes = function () { const t = getActiveTab(); t.routesExpanded = !t.routesExpanded; renderSubTabContent(t); };
 
