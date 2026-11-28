@@ -71,15 +71,46 @@ def _rdap_ip_lookup(ip: str, timeout: int = 6) -> Dict[str, Any]:
 
 
 def bgp_asn_intel(domain: str) -> Dict[str, Any]:
-    """Resolve target domain IPs and map BGP prefixes, ASNs, RIRs, and network names.
+    """Resolve target domain/IP/ASN and map BGP prefixes, ASNs, RIRs, and network names.
 
     Args:
-        domain: Target domain name or IP address.
+        domain: Target domain name, IP address, or ASN (e.g. ``AS13335``).
 
     Returns:
         Dictionary containing resolved IPs, ASN mappings, and unique ASNs.
     """
     clean = domain.strip().lower().replace("https://", "").replace("http://", "").split("/")[0]
+
+    # Direct ASN lookup support (e.g. AS13335 or AS20940)
+    if clean.startswith("as") and clean[2:].isdigit():
+        asn_num = clean[2:]
+        asn_label = f"AS{asn_num}"
+        entry: Dict[str, Any] = {"ip": asn_label, "asn": asn_label}
+        try:
+            resp = requests.get(f"https://rdap.org/autnum/{asn_num}", timeout=6)
+            if resp.status_code == 200:
+                data = resp.json()
+                entry["as_name"] = data.get("name") or data.get("handle") or asn_label
+                entry["country"] = data.get("country", "")
+                entry["handle"] = data.get("handle", asn_label)
+        except requests.RequestException:
+            pass
+        for as_txt in _query_txt_records(f"AS{asn_num}.asn.cymru.com"):
+            parts = [p.strip() for p in as_txt.split("|")]
+            if len(parts) >= 5:
+                entry.setdefault("country", parts[1])
+                entry["rir"] = parts[2]
+                entry["allocated"] = parts[3]
+                entry["as_name"] = parts[4]
+                break
+        return {
+            "status": "completed",
+            "target": asn_label,
+            "resolved_ips": [],
+            "unique_asns": [asn_label],
+            "mappings": [entry],
+        }
+
     ips: List[str] = []
     try:
         infos = socket.getaddrinfo(clean, None, family=socket.AF_INET)

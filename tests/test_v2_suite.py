@@ -221,6 +221,9 @@ def test_cli_parser_and_web_app():
     assert client.get("/").status_code == 200
     health = client.get("/api/health").get_json()
     assert health["status"] == "ok"
+    sources = client.get("/api/sources").get_json()
+    assert len(sources["sources"]) == 8
+    assert all(s["status"] == "ONLINE" for s in sources["sources"])
     assert client.post("/api/scan", json={}).status_code == 400
     assert client.get("/api/scan/nonexistent").status_code == 404
     assert client.get("/api/history/999999").status_code == 404

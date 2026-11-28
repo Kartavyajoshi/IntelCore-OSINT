@@ -53,6 +53,32 @@ def health():
     return jsonify({"status": "ok", "service": "IntelCore-OSINT", "version": "2.0.0"})
 
 
+@app.route("/api/sources")
+def sources_status():
+    """Report live availability of registered backend OSINT modules."""
+    checks = [
+        ("bgp", "BGP & ASN Intelligence", "bgp_asn_intel"),
+        ("cloud", "Cloud Storage Enum", "cloud_bucket_enum"),
+        ("github", "GitHub & .git Recon", "github_osint"),
+        ("js", "JS & API Endpoints", "js_endpoint_scanner"),
+        ("dns_security", "DNS Security Analysis", "dns_security_analyzer"),
+        ("takeover", "Subdomain Takeover", "subdomain_takeover_scanner"),
+        ("threat_intel", "Threat Intelligence", "threat_intel_lookup"),
+        ("full_scan", "Full Scan Orchestrator", "scan_orchestrator"),
+    ]
+    out = []
+    for mod_id, label, py_mod in checks:
+        ok = True
+        err = None
+        try:
+            __import__(py_mod)
+        except BaseException as exc:
+            ok = False
+            err = str(exc)
+        out.append({"id": mod_id, "name": label, "status": "ONLINE" if ok else "DEGRADED", "error": err})
+    return jsonify({"sources": out})
+
+
 @app.route("/api/history")
 def history():
     scans = get_database().get_recent_scans(limit=30)
@@ -96,7 +122,10 @@ def run_single_module():
         }[module_name]: data,
     }
     from calculate_risk import calculate_risk_score
+    import datetime
+    wrapped["timestamp"] = datetime.datetime.now().isoformat()
     wrapped["risk_score"] = calculate_risk_score(wrapped)
+    get_database().save_scan(wrapped)
     job_id = uuid.uuid4().hex[:12]
     graph = build_entity_graph(wrapped)
     with _JOBS_LOCK:

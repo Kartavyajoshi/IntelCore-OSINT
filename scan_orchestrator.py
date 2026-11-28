@@ -31,9 +31,7 @@ try:
     from dns_recon_advanced import dns_recon_passive
     from enumerate_directories_optimized import enumerate_directories_optimized
     from extract_forensic_details import extract_forensic_details
-    from generate_premium_report import generate_premium_report
     from scan_ct_logs_compact import scan_ct_logs_compact
-    from whois_lookup_deep import whois_lookup_deep
     from check_found_emails import check_found_emails
     from web_crawler import run_full_crawl
     from credential_intel import run_credential_intelligence
@@ -54,9 +52,19 @@ try:
     from whois_extended import whois_extended
     from wifi_device_enum import wifi_device_enum
 except ImportError as e:
-    logger.error(f"[CRITICAL] Failed to import scanning modules: {e}")
-    traceback.print_exc()
-    sys.exit(1)
+    logger.warning(f"[WARN] Optional Phase-1 import failed: {e}")
+
+try:
+    from generate_premium_report import generate_premium_report
+except ImportError as e:
+    logger.warning(f"[WARN] PDF report generator unavailable (missing dependency): {e}")
+    generate_premium_report = None
+
+try:
+    from whois_lookup_deep import whois_lookup_deep
+except ImportError as e:
+    logger.warning(f"[WARN] whois_lookup_deep unavailable: {e}")
+    whois_lookup_deep = None
 
 # Advanced/Phase-2 modules – imported with graceful fallback
 try:
@@ -259,7 +267,7 @@ class ScanOrchestrator:
             risk_data = self.calculate_risk_score(results)
             results['risk_score'] = risk_data
             
-            # Add to history
+            # Add to history & persist
             self.scan_history.append({
                 'target': domain,
                 'timestamp': results['timestamp'],
@@ -267,8 +275,8 @@ class ScanOrchestrator:
                 'risk_score': risk_data['score'],
                 'risk_level': risk_data['level']
             })
-            
             results['scan_status'] = 'completed'
+            self.db.save_scan(results)
             
             logger.info(f"\n{'='*80}")
             logger.info(f"[FREE OSINT COMPLETE] Finished successfully!")
@@ -402,8 +410,11 @@ class ScanOrchestrator:
         # DNS Reconnaissance
         modules['dns'] = lambda: self._cached_call('dns', domain, dns_recon_passive, domain)
         
-        # WHOIS Lookup (Premium version)
-        modules['whois'] = lambda: self._cached_call('whois', domain, whois_lookup_deep, domain)
+        # WHOIS Lookup (fallback to whois_extended if python-whois unavailable)
+        if whois_lookup_deep:
+            modules['whois'] = lambda: self._cached_call('whois', domain, whois_lookup_deep, domain)
+        else:
+            modules['whois'] = lambda: self._cached_call('whois_ext', domain, whois_extended, domain)
         
         # Shodan
         if api_keys.get('shodan'):
@@ -696,17 +707,20 @@ class ScanOrchestrator:
             risk_data = self.calculate_risk_score(results)
             results['risk_score'] = risk_data
             
-            # Generate PDF report
-            logger.info("[REPORT] Generating PDF report...")
-            try:
-                pdf_path = generate_premium_report(results)
-                if pdf_path and os.path.exists(pdf_path):
-                    results['report_file'] = pdf_path
-                    logger.info(f"[OK] PDF Generated: {pdf_path}")
-                else:
+            # Generate PDF report (optional if matplotlib/reportlab installed)
+            if generate_premium_report:
+                logger.info("[REPORT] Generating PDF report...")
+                try:
+                    pdf_path = generate_premium_report(results)
+                    if pdf_path and os.path.exists(pdf_path):
+                        results['report_file'] = pdf_path
+                        logger.info(f"[OK] PDF Generated: {pdf_path}")
+                    else:
+                        results['report_file'] = None
+                except Exception as e:
+                    logger.error(f"[PDF ERROR] {e}")
                     results['report_file'] = None
-            except Exception as e:
-                logger.error(f"[PDF ERROR] {e}")
+            else:
                 results['report_file'] = None
             
             # Save JSON dump

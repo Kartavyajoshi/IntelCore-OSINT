@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/console.css?v=3">
+  <link rel="stylesheet" href="/static/css/console.css?v=4">
 </head>
 <body>
 <div class="app-shell">
@@ -155,7 +155,7 @@
             <option value="full_free">Full Recon (Free OSINT)</option>
           </select>
           <button class="btn btn-primary" id="wbRunBtn" onclick="runActiveTabScan()">▶ Run Analysis</button>
-          <button class="btn" onclick="clearActiveTab()">Refresh</button>
+          <button class="btn" onclick="refreshActiveTab()">Refresh</button>
         </div>
 
         <div class="progress-track"><div class="progress-fill" id="wbProgressBar"></div></div>
@@ -237,6 +237,6 @@
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=3"></script>
+<script src="/static/js/console.js?v=4"></script>
 </body>
 </html>
