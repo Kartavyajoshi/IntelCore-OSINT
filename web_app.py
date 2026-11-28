@@ -58,6 +58,58 @@ def history():
     return jsonify({"scans": scans})
 
 
+@app.route("/api/history/<int:scan_id>")
+def history_detail(scan_id: int):
+    scan = get_database().get_scan_by_id(scan_id)
+    if not scan:
+        return jsonify({"error": "Scan not found"}), 404
+    return jsonify({"scan": scan})
+
+
+@app.route("/api/module", methods=["POST"])
+def run_single_module():
+    from cli import _run_module
+    payload = request.get_json(silent=True) or {}
+    module_name = str(payload.get("module", "")).strip()
+    target = str(payload.get("target", "")).strip()
+    if not target or not module_name:
+        return jsonify({"error": "Both 'module' and 'target' are required"}), 400
+    try:
+        data = _run_module(module_name, target)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+    wrapped = {
+        "target": target,
+        "scan_type": f"module:{module_name}",
+        "scan_status": data.get("status", "completed"),
+        "modules_completed": 1,
+        "modules_total": 1,
+        module_name if module_name not in ("github", "cloud", "js", "bgp") else {
+            "github": "github_osint",
+            "cloud": "cloud_buckets",
+            "js": "js_endpoints",
+            "bgp": "bgp_asn",
+        }[module_name]: data,
+    }
+    from calculate_risk import calculate_risk_score
+    wrapped["risk_score"] = calculate_risk_score(wrapped)
+    job_id = uuid.uuid4().hex[:12]
+    graph = build_entity_graph(wrapped)
+    with _JOBS_LOCK:
+        _JOBS[job_id] = {
+            "job_id": job_id,
+            "target": target,
+            "mode": f"module:{module_name}",
+            "status": "completed",
+            "results": wrapped,
+            "graph": graph,
+        }
+    return jsonify({"job_id": job_id, "status": "completed", "results": wrapped, "graph": graph})
+
+
 @app.route("/api/scan", methods=["POST"])
 def start_scan():
     payload = request.get_json(silent=True) or {}

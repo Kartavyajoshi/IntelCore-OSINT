@@ -223,3 +223,12 @@ def test_cli_parser_and_web_app():
     assert health["status"] == "ok"
     assert client.post("/api/scan", json={}).status_code == 400
     assert client.get("/api/scan/nonexistent").status_code == 404
+    assert client.get("/api/history/999999").status_code == 404
+    assert client.post("/api/module", json={}).status_code == 400
+
+    with patch("cli._run_module", return_value={"status": "completed", "resolved_ips": ["1.1.1.1"], "mappings": [{"ip": "1.1.1.1", "asn": "AS13335", "as_name": "Cloudflare"}]}):
+        mod_resp = client.post("/api/module", json={"module": "bgp", "target": "example.com"})
+        assert mod_resp.status_code == 200
+        body = mod_resp.get_json()
+        assert body["status"] == "completed"
+        assert len(body["graph"]["nodes"]) >= 3
