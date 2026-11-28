@@ -11,11 +11,28 @@ from logger import get_logger
 logger = get_logger()
 
 
+_DNS_AVAILABLE = None
+
+
 def _resolve_records(qname: str, rtype: str) -> List[str]:
-    """Resolve DNS records via dnspython with automatic DoH fallback on restricted Windows hosts."""
+    """Resolve DNS records via DoH first for speed, with dnspython fallback."""
+    try:
+        resp = requests.get("https://dns.google/resolve", params={"name": qname, "type": rtype}, timeout=3)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("Status") in (0, 3) and not data.get("Answer"):
+                return []
+            return [ans.get("data", "").strip('"') for ans in data.get("Answer", [])]
+    except requests.RequestException:
+        pass
+
+    global _DNS_AVAILABLE
+    if _DNS_AVAILABLE is False:
+        return []
     try:
         import dns.resolver
-        answers = dns.resolver.resolve(qname, rtype, lifetime=8)
+        _DNS_AVAILABLE = True
+        answers = dns.resolver.resolve(qname, rtype, lifetime=4)
         out = []
         for rdata in answers:
             if rtype == "TXT" and hasattr(rdata, "strings"):
@@ -24,17 +41,8 @@ def _resolve_records(qname: str, rtype: str) -> List[str]:
                 out.append(str(rdata))
         return out
     except Exception:
-        pass
-    try:
-        resp = requests.get("https://dns.google/resolve", params={"name": qname, "type": rtype}, timeout=8)
-        if resp.status_code == 200:
-            data = resp.json()
-            if data.get("Status") in (0, 3) and not data.get("Answer"):
-                return []
-            return [ans.get("data", "").strip('"') for ans in data.get("Answer", [])]
-    except requests.RequestException:
-        pass
-    return []
+        _DNS_AVAILABLE = False
+        return []
 
 
 # ─────────────────────────────────────────────
