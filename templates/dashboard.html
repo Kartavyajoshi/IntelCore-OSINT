@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IntelCore OSINT v2.0 — Threat Intelligence Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/console.css?v=5">
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- Left Collapsible Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-left">
+        <div class="brand-mark">IC</div>
+        <span class="brand-name hide-collapsed">IntelCore OSINT</span>
+        <span class="brand-ver hide-collapsed">v2.0</span>
+      </div>
+      <button class="icon-btn" id="sidebarToggle" title="Toggle Sidebar" onclick="toggleSidebar()">⇄</button>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Workspace</div>
+      <div class="nav-item active" data-module="workbench" onclick="switchModule('workbench')">
+        <div class="nav-item-left">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span class="hide-collapsed">Workbench</span>
+        </div>
+        <span class="nav-badge hide-collapsed" id="badgeWorkbench">2</span>
+      </div>
+      <div class="nav-item" data-module="quick" onclick="switchModule('quick')">
+        <div class="nav-item-left">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="hide-collapsed">OSINT Modules</span>
+        </div>
+      </div>
+      <div class="nav-item" data-module="history" onclick="switchModule('history')">
+        <div class="nav-item-left">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          <span class="hide-collapsed">History &amp; Exports</span>
+        </div>
+      </div>
+      <div class="nav-item" data-module="sources" onclick="switchModule('sources')">
+        <div class="nav-item-left">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <span class="hide-collapsed">System &amp; Sources</span>
+        </div>
+      </div>
+    </nav>
+
+    <div class="analyst-block">
+      <div class="avatar">KJ</div>
+      <div class="analyst-meta hide-collapsed">
+        <div class="analyst-name">K. Joshi</div>
+        <div class="analyst-role"><span class="status-dot" id="hdrDot"></span><span id="hdrStatus">Online</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace Column -->
+  <div class="main-col">
+    <!-- Top Utility Header (48px) -->
+    <header class="top-header">
+      <div class="header-left">
+        <button class="icon-btn mobile-menu-btn" onclick="toggleMobileDrawer()">☰</button>
+        <div class="breadcrumb" id="breadcrumb">
+          <span>Workspace</span><span>/</span><span class="current">Workbench</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <button class="cmd-trigger" onclick="openCmdPalette()">
+          <span>Search...</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <button class="btn" onclick="exportActiveTabJson()">Export JSON</button>
+      </div>
+    </header>
+
+    <!-- Viewport -->
+    <main class="viewport">
+      <!-- 1. Workbench -->
+      <section class="module-view active" id="view-workbench">
+        <div class="tab-strip">
+          <div class="tab-list" id="wbTabList"></div>
+        </div>
+
+        <div class="query-bar">
+          <div class="input-icon-wrap">
+            <span class="in-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+            <input class="input mono" id="wbTargetInput" placeholder="Enter domain, IPv4, or ASN (e.g. example.com, AS13335)" />
+            <button class="in-clear" title="Clear" onclick="document.getElementById('wbTargetInput').value='';document.getElementById('wbTargetInput').focus();">×</button>
+          </div>
+          <select class="select" id="wbModuleSelect">
+            <option value="bgp">BGP &amp; ASN Intelligence</option>
+            <option value="dns_security">DNS Security Audit</option>
+            <option value="cloud">Cloud Bucket Enum</option>
+            <option value="github">GitHub &amp; .git Recon</option>
+            <option value="js">JS &amp; API Endpoints</option>
+            <option value="takeover">Subdomain Takeover</option>
+            <option value="threat_intel">Threat Intelligence</option>
+            <option value="full_free">Full Recon (Free OSINT)</option>
+          </select>
+          <button class="btn btn-primary" id="wbRunBtn" onclick="runActiveTabScan()">▶ Run Analysis</button>
+        </div>
+
+        <div class="progress-track"><div class="progress-fill" id="wbProgressBar"></div></div>
+        <div class="live-telemetry">
+          <span id="wbTelemetryMsg" class="mono">Ready — enter a target and click Run Analysis.</span>
+          <span id="wbTelemetryPct" class="mono" style="color:var(--sev-safe);">0%</span>
+        </div>
+
+        <!-- 5-Column Target Summary Card -->
+        <div class="summary-strip" id="wbSummaryStrip"></div>
+
+        <!-- 4 Sub-Tabs -->
+        <div class="subtab-bar">
+          <button class="subtab-btn active" data-sub="risk" onclick="switchSubTab('risk')">Risk Factors</button>
+          <button class="subtab-btn" data-sub="graph" onclick="switchSubTab('graph')">Entity Graph</button>
+          <button class="subtab-btn" data-sub="json" onclick="switchSubTab('json')">JSON Inspector</button>
+          <button class="subtab-btn" data-sub="history" onclick="switchSubTab('history')">History</button>
+        </div>
+
+        <div class="scroll-pane" id="wbSubContent"></div>
+      </section>
+
+      <!-- 2. OSINT Modules -->
+      <section class="module-view" id="view-quick"><div class="scroll-pane" id="quickPane"></div></section>
+      <!-- 3. History & Exports -->
+      <section class="module-view" id="view-history"><div class="scroll-pane" id="historyPane"></div></section>
+      <!-- 4. System & Sources -->
+      <section class="module-view" id="view-sources"><div class="scroll-pane" id="sourcesPane"></div></section>
+    </main>
+  </div>
+</div>
+
+<!-- Command Palette Modal (⌘K) -->
+<div class="modal-backdrop" id="cmdModal" onclick="if(event.target===this)closeCmdPalette()">
+  <div class="modal-box">
+    <input class="cmd-input" id="cmdInput" placeholder="Jump to view, switch tab, or type a domain to scan..." oninput="renderCmdItems()" />
+    <div class="cmd-list" id="cmdList"></div>
+  </div>
+</div>
+
+<!-- Toast Notifications -->
+<div class="toast-stack" id="toastStack"></div>
+
+<script src="/static/js/console.js?v=5"></script>
+</body>
+</html>

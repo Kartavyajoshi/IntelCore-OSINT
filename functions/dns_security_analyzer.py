@@ -2,19 +2,47 @@
 # Deep DNS security analysis: SPF, DMARC, MTA-STS, DNSSEC
 # Educational Purpose Only - IntelCore-OSINT Framework
 
-import dns.resolver
-import dns.dnssec
-import dns.name
-import dns.query
-import dns.flags
-import socket
 import re
 import time
 import requests
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from logger import get_logger
 
 logger = get_logger()
+
+
+_DNS_AVAILABLE = None
+
+
+def _resolve_records(qname: str, rtype: str) -> List[str]:
+    """Resolve DNS records via DoH first for speed, with dnspython fallback."""
+    try:
+        resp = requests.get("https://dns.google/resolve", params={"name": qname, "type": rtype}, timeout=3)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("Status") in (0, 3) and not data.get("Answer"):
+                return []
+            return [ans.get("data", "").strip('"') for ans in data.get("Answer", [])]
+    except requests.RequestException:
+        pass
+
+    global _DNS_AVAILABLE
+    if _DNS_AVAILABLE is False:
+        return []
+    try:
+        import dns.resolver
+        _DNS_AVAILABLE = True
+        answers = dns.resolver.resolve(qname, rtype, lifetime=4)
+        out = []
+        for rdata in answers:
+            if rtype == "TXT" and hasattr(rdata, "strings"):
+                out.append(b"".join(rdata.strings).decode("utf-8", errors="ignore"))
+            else:
+                out.append(str(rdata))
+        return out
+    except Exception:
+        _DNS_AVAILABLE = False
+        return []
 
 
 # ─────────────────────────────────────────────
@@ -33,9 +61,8 @@ def _analyze_spf(domain: str) -> Dict[str, Any]:
         'recommendations': []
     }
     try:
-        answers = dns.resolver.resolve(domain, 'TXT', lifetime=8)
-        for rdata in answers:
-            txt = b''.join(rdata.strings).decode('utf-8', errors='ignore')
+        records = _resolve_records(domain, 'TXT')
+        for txt in records:
             if txt.startswith('v=spf1'):
                 result['exists'] = True
                 result['record'] = txt
@@ -45,6 +72,7 @@ def _analyze_spf(domain: str) -> Dict[str, Any]:
                 result['include_count'] = len(includes)
 
                 # Parse the "all" mechanism
+                mechanism = None
                 all_match = re.search(r'([+~?-])all', txt)
                 if all_match:
                     mechanism = all_match.group(1)
@@ -78,9 +106,9 @@ def _analyze_spf(domain: str) -> Dict[str, Any]:
 
                 break  # Only one SPF record should exist
 
-    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-        result['issues'].append("No SPF record found – domain is unprotected from email spoofing")
-        result['recommendations'].append("Add an SPF TXT record: v=spf1 ... -all")
+        if not result['exists']:
+            result['issues'].append("No SPF record found – domain is unprotected from email spoofing")
+            result['recommendations'].append("Add an SPF TXT record: v=spf1 ... -all")
     except Exception as e:
         result['issues'].append(f"SPF lookup error: {e}")
 
@@ -108,9 +136,8 @@ def _analyze_dmarc(domain: str) -> Dict[str, Any]:
     }
     dmarc_domain = f"_dmarc.{domain}"
     try:
-        answers = dns.resolver.resolve(dmarc_domain, 'TXT', lifetime=8)
-        for rdata in answers:
-            txt = b''.join(rdata.strings).decode('utf-8', errors='ignore')
+        records = _resolve_records(dmarc_domain, 'TXT')
+        for txt in records:
             if 'v=DMARC1' in txt:
                 result['exists'] = True
                 result['record'] = txt
@@ -153,9 +180,9 @@ def _analyze_dmarc(domain: str) -> Dict[str, Any]:
 
                 break
 
-    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-        result['issues'].append("No DMARC record found – domain has no email authentication policy")
-        result['recommendations'].append(f"Add a DMARC TXT record at _dmarc.{domain}: v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}")
+        if not result['exists']:
+            result['issues'].append("No DMARC record found – domain has no email authentication policy")
+            result['recommendations'].append(f"Add a DMARC TXT record at _dmarc.{domain}: v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}")
     except Exception as e:
         result['issues'].append(f"DMARC lookup error: {e}")
 
@@ -182,13 +209,11 @@ def _analyze_dkim(domain: str) -> Dict[str, Any]:
     for selector in common_selectors:
         dkim_domain = f"{selector}._domainkey.{domain}"
         try:
-            answers = dns.resolver.resolve(dkim_domain, 'TXT', lifetime=5)
-            for rdata in answers:
-                txt = b''.join(rdata.strings).decode('utf-8', errors='ignore')
+            for txt in _resolve_records(dkim_domain, 'TXT'):
                 if 'v=DKIM1' in txt or 'p=' in txt:
                     result['selectors_found'].append({
                         'selector': selector,
-                        'record': txt[:200]  # Truncate long keys
+                        'record': txt[:200]
                     })
         except Exception:
             pass
@@ -220,14 +245,11 @@ def _analyze_mta_sts(domain: str) -> Dict[str, Any]:
     }
     # Check DNS TXT record
     mta_sts_dns = f"_mta-sts.{domain}"
-    try:
-        answers = dns.resolver.resolve(mta_sts_dns, 'TXT', lifetime=8)
-        for rdata in answers:
-            txt = b''.join(rdata.strings).decode('utf-8', errors='ignore')
-            if 'v=STSv1' in txt:
-                result['dns_record_exists'] = True
-                result['dns_record'] = txt
-    except Exception:
+    for txt in _resolve_records(mta_sts_dns, 'TXT'):
+        if 'v=STSv1' in txt:
+            result['dns_record_exists'] = True
+            result['dns_record'] = txt
+    if not result['dns_record_exists']:
         result['issues'].append("No MTA-STS DNS record found at _mta-sts." + domain)
         result['recommendations'].append("Add MTA-STS to enforce TLS for incoming mail delivery")
 
@@ -280,29 +302,22 @@ def _analyze_dnssec(domain: str) -> Dict[str, Any]:
     }
     # Check DS records (delegation signer – in parent zone)
     try:
-        answers = dns.resolver.resolve(domain, 'DS', lifetime=8)
-        for rdata in answers:
-            result['ds_records'].append(str(rdata))
+        ds_list = _resolve_records(domain, 'DS')
+        result['ds_records'].extend(ds_list)
         if result['ds_records']:
             result['enabled'] = True
-    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-        result['issues'].append("No DS records found – DNSSEC may not be enabled at the registrar")
+        else:
+            result['issues'].append("No DS records found – DNSSEC may not be enabled at the registrar")
     except Exception as e:
         result['issues'].append(f"DS lookup error: {e}")
 
     # Check DNSKEY records
     try:
-        answers = dns.resolver.resolve(domain, 'DNSKEY', lifetime=8)
-        for rdata in answers:
-            result['dnskey_records'].append({
-                'flags': rdata.flags,
-                'protocol': rdata.protocol,
-                'algorithm': rdata.algorithm
-            })
+        key_list = _resolve_records(domain, 'DNSKEY')
+        for rec in key_list:
+            result['dnskey_records'].append({'raw': rec[:120]})
         if result['dnskey_records']:
             result['enabled'] = True
-    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-        pass
     except Exception as e:
         result['issues'].append(f"DNSKEY lookup error: {e}")
 
