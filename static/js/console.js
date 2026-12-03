@@ -151,16 +151,16 @@
     const c = 2 * Math.PI * r;
     const offset = c - (s / 100) * c;
     const col =
-      level === "CRITICAL" ? "#ffffff" :
-      level === "HIGH" ? "#c9c9c9" :
-      level === "MEDIUM" ? "#969696" : "#e6e6e6";
+      level === "CRITICAL" ? "var(--sev-critical)" :
+      level === "HIGH" ? "var(--sev-high)" :
+      level === "MEDIUM" ? "var(--sev-medium)" : "var(--sev-low)";
     return `
-      <svg width="56" height="56" viewBox="0 0 56 56" style="flex-shrink:0;">
-        <circle cx="28" cy="28" r="${r}" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="4.5"/>
-        <circle cx="28" cy="28" r="${r}" fill="none" stroke="${col}" stroke-width="4.5"
+      <svg width="54" height="54" viewBox="0 0 56 56" style="flex-shrink:0;">
+        <circle cx="28" cy="28" r="${r}" fill="none" style="stroke:var(--line-2)" stroke-width="4"/>
+        <circle cx="28" cy="28" r="${r}" fill="none" style="stroke:${col}" stroke-width="4"
           stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
           stroke-linecap="round" transform="rotate(-90 28 28)"/>
-        <text x="28" y="32" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700" font-family="JetBrains Mono">${score === null ? "—" : s}</text>
+        <text x="28" y="33" text-anchor="middle" style="fill:var(--fg)" font-size="13" font-weight="600" font-family="JetBrains Mono">${score === null ? "—" : s}</text>
       </svg>`;
   }
 
@@ -299,7 +299,7 @@
     el.style.display = "block";
     el.innerHTML = `
       <div class="picker-head">
-        <span style="font-size:11.5px;color:#e8e8e8;font-weight:600;">Custom Module Playbook (${tab.selectedModules.length} active)</span>
+        <span style="font-size:11.5px;color:var(--fg);font-weight:600;">Custom Module Playbook (${tab.selectedModules.length} active)</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="deck-chip" onclick="applyModulePreset('default')">Default (15)</button>
           <button class="deck-chip" onclick="applyModulePreset('all')">Deep + Ports/WAF (19)</button>
@@ -812,49 +812,49 @@
   /* ─── Physics Force-Directed Layout ─── */
   function layoutForceGraph(apiGraph) {
     if (!apiGraph || !Array.isArray(apiGraph.nodes) || !apiGraph.nodes.length) return { nodes: [], edges: [] };
-    const W = 860, H = 520, cx = W / 2, cy = H / 2;
-    const nodes = apiGraph.nodes.map((n, i) => {
-      const grp = i === 0 ? "domain" : (n.group || "prefix");
-      const ang = (2 * Math.PI * i) / Math.max(1, apiGraph.nodes.length - 1);
-      const rad = i === 0 ? 0 : (grp === "ip" || grp === "asn" ? 130 : 210);
-      return { id: n.id, label: n.label, type: grp, x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang), meta: n, vx: 0, vy: 0 };
-    });
-    const edges = (apiGraph.edges || []).map(e => ({ s: e.source, t: e.target, rel: e.relation }));
-    const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
 
-    for (let iter = 0; iter < 85; iter++) {
-      for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const a = nodes[i], b = nodes[j];
-          const dx = b.x - a.x || 0.1, dy = b.y - a.y || 0.1;
-          const d2 = Math.max(120, dx * dx + dy * dy);
-          const f = 5400 / d2;
-          const dist = Math.sqrt(d2);
-          const fx = (dx / dist) * f, fy = (dy / dist) * f;
-          if (i > 0) { a.vx -= fx; a.vy -= fy; }
-          b.vx += fx; b.vy += fy;
-        }
-      }
-      edges.forEach(e => {
-        const a = byId[e.s], b = byId[e.t];
-        if (!a || !b) return;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        const targetLen = b.type === "ip" || b.type === "asn" ? 135 : 210;
-        const pull = (dist - targetLen) * 0.055;
-        const fx = (dx / dist) * pull, fy = (dy / dist) * pull;
-        if (a.id !== nodes[0].id) { a.vx += fx; a.vy += fy; }
-        if (b.id !== nodes[0].id) { b.vx -= fx; b.vy -= fy; }
+    const W = 860, H = 520, cx = W / 2, cy = H / 2;
+    const edges = (apiGraph.edges || []).map(e => ({ s: e.source, t: e.target, rel: e.relation }));
+    const nodes = apiGraph.nodes.map((n, i) => ({
+      id: n.id,
+      label: n.label,
+      type: i === 0 ? "domain" : (n.group || "prefix"),
+      x: cx,
+      y: cy,
+      meta: n
+    }));
+
+    // Deterministic spiral layout: the target sits in the middle and every
+    // discovered node gets its own ring slot on a golden-angle spiral. It never
+    // overlaps regardless of how many nodes come back, and it reads the same
+    // way on every scan.
+    if (nodes.length > 1) {
+      const priority = ["ip", "asn", "prefix", "api_endpoint", "email", "subdomain", "cloud_bucket", "github_repo"];
+      const rank = t => {
+        const i = priority.indexOf(t);
+        return i === -1 ? priority.length : i;
+      };
+      const rest = nodes.slice(1).sort((a, b) => rank(a.type) - rank(b.type));
+      const golden = 2.399963229728653;
+      const inner = 138;
+      const maxRadius = 296;
+      const step = rest.length > 1 ? Math.min(58, (maxRadius - inner) / (rest.length - 1)) : 0;
+
+      rest.forEach((n, i) => {
+        const angle = -Math.PI / 2 + i * golden;
+        const radius = inner + i * step;
+        n.x = cx + radius * Math.cos(angle);
+        n.y = cy + radius * Math.sin(angle);
       });
-      nodes.forEach((n, i) => {
-        if (i === 0) { n.x = cx; n.y = cy; return; }
-        n.vx += (cx - n.x) * 0.004;
-        n.vy += (cy - n.y) * 0.004;
-        n.x = Math.max(70, Math.min(W - 70, n.x + n.vx * 0.45));
-        n.y = Math.max(55, Math.min(H - 55, n.y + n.vy * 0.45));
-        n.vx *= 0.65; n.vy *= 0.65;
+
+      nodes.forEach(n => {
+        n.x = Math.max(104, Math.min(W - 104, n.x));
+        n.y = Math.max(34, Math.min(H - 34, n.y));
       });
+      nodes[0].x = cx;
+      nodes[0].y = cy;
     }
+
     return { nodes, edges };
   }
 
@@ -1366,11 +1366,13 @@
 
   /* ─── Mode 2: Interactive Draggable Force-Directed Graph ─── */
   function renderGraphSubTab(tab, pane) {
-    const typeColors = {
-      domain: "#FFFFFF", ip: "#4a4a4a", asn: "#e6e6e6",
-      subdomain: "#b8b8b8", cloud_bucket: "#8f8f8f", github_repo: "#787878",
-      api_endpoint: "#a8a8a8", email: "#c4c4c4", prefix: "#8a8a8a"
+    const typeOpacity = {
+      domain: 1, ip: 0.55, asn: 0.85, subdomain: 0.75, cloud_bucket: 0.65,
+      github_repo: 0.45, api_endpoint: 0.7, email: 0.55, prefix: 0.6
     };
+    const typeColors = Object.fromEntries(
+      Object.entries(typeOpacity).map(([k, a]) => [k, `var(--fg);opacity:${a}`])
+    );
     const hidden = new Set(tab.graphHiddenTypes || []);
     const allNodes = tab.graph.nodes || [];
     const visNodes = allNodes.filter(n => !hidden.has(n.type) && (!tab.graphSearch || n.label.toLowerCase().includes(tab.graphSearch.toLowerCase())));
@@ -1389,10 +1391,10 @@
       </div>` : "";
 
     const legendItems = [
-      ["domain", "Target", "#fff"], ["ip", "IP", "#4a4a4a"], ["asn", "ASN", "#e6e6e6"],
-      ["subdomain", "Subdomain", "#b8b8b8"], ["cloud_bucket", "Cloud", "#8f8f8f"], ["github_repo", "GitHub", "#787878"]
-    ].map(([k, lbl, col]) =>
-      `<span class="legend-filter ${hidden.has(k) ? "off" : ""}" onclick="toggleGraphType('${k}')"><i class="legend-dot" style="background:${col}"></i>${lbl}</span>`
+      ["domain", "Target"], ["ip", "IP"], ["asn", "ASN"],
+      ["subdomain", "Subdomain"], ["cloud_bucket", "Cloud"], ["github_repo", "GitHub"]
+    ].map(([k, lbl]) =>
+      `<span class="legend-filter ${hidden.has(k) ? "off" : ""}" onclick="toggleGraphType('${k}')"><i class="legend-dot" style="background:var(--fg);opacity:${typeOpacity[k] ?? 0.7}"></i>${lbl}</span>`
     ).join("");
 
     pane.innerHTML = `
@@ -1401,7 +1403,7 @@
           <div class="graph-toolbar">
             <div class="graph-legend">${legendItems}</div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input class="input mono" style="height:30px;width:140px;font-size:11px;background:rgba(0,0,0,0.88);color:#fff;" placeholder="Filter nodes…" value="${escHtml(tab.graphSearch)}" oninput="setGraphSearch(this.value)" />
+              <input class="input mono graph-filter" placeholder="Filter nodes…" value="${escHtml(tab.graphSearch)}" oninput="setGraphSearch(this.value)" />
               <button class="btn btn-sm" onclick="zoomGraph(0.85)">+</button>
               <button class="btn btn-sm" onclick="zoomGraph(1.18)">-</button>
               <button class="btn btn-sm" onclick="resetGraphZoom()">Reset</button>
@@ -1414,7 +1416,7 @@
 
     const svg = document.getElementById("wbGraphSvg");
     if (!visNodes.length) {
-      svg.innerHTML = `<text x="430" y="260" fill="rgba(255,255,255,0.55)" font-size="13.5" text-anchor="middle">Run an investigation to populate the entity graph.</text>`;
+      svg.innerHTML = `<text x="430" y="260" style="fill:var(--fg-mute)" font-size="13.5" text-anchor="middle">Run an investigation to populate the entity graph.</text>`;
       return;
     }
 
@@ -1425,15 +1427,16 @@
         if (!visSet.has(e.s) || !visSet.has(e.t)) return;
         const a = nodeMap[e.s], b = nodeMap[e.t];
         if (!a || !b) return;
-        content += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="rgba(255,255,255,0.34)" stroke-width="1.4"/>`;
-        content += `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 4}" fill="rgba(255,255,255,0.42)" font-size="8.5" font-family="JetBrains Mono" text-anchor="middle">${escHtml(e.rel)}</text>`;
+        content += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" style="stroke:var(--line-3)" stroke-width="1.2"/>`;
+        content += `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 4}" style="fill:var(--fg-mute)" font-size="8.5" font-family="JetBrains Mono" text-anchor="middle">${escHtml(e.rel)}</text>`;
       });
       visNodes.forEach(n => {
-        const col = typeColors[n.type] || "#a6a6a6";
+        const col = typeColors[n.type] || "var(--fg);opacity:0.6";
         const w = Math.max(122, Math.min(185, n.label.length * 7.2 + 24));
         const x = n.x - w / 2, y = n.y - 16;
-        const stroke = n.id === tab.selectedNodeId ? "#e6e6e6" : "rgba(255,255,255,0.28)";
-        content += `<g data-node="${escHtml(n.id)}" style="cursor:pointer;"><rect x="${x}" y="${y}" width="${w}" height="32" rx="8" fill="#151515" stroke="${stroke}" stroke-width="${n.id === tab.selectedNodeId ? 2 : 1}"/><rect x="${x}" y="${y}" width="4" height="32" rx="2" fill="${col}"/><text x="${x + 11}" y="${y + 20}" fill="#fafafa" font-size="10.5" font-family="JetBrains Mono">${escHtml(n.label.slice(0, 21))}</text></g>`;
+        const sel = n.id === tab.selectedNodeId;
+        const stroke = sel ? "var(--fg)" : "var(--line-2)";
+        content += `<g data-node="${escHtml(n.id)}" class="${sel ? "selected" : ""}" style="cursor:pointer;"><rect x="${x}" y="${y}" width="${w}" height="32" rx="6" style="fill:var(--panel-2);stroke:${stroke}" stroke-width="${sel ? 1.6 : 1}"/><rect x="${x}" y="${y}" width="3" height="32" rx="1.5" style="fill:${col}"/><text x="${x + 11}" y="${y + 20}" style="fill:var(--fg)" font-size="10.5" font-family="JetBrains Mono">${escHtml(n.label.slice(0, 21))}</text></g>`;
       });
       svg.innerHTML = content;
     }
@@ -1544,11 +1547,11 @@
     ).join("");
     const diffBox = STATE.diffResult ? `
       <div class="diff-banner">
-        <div><div style="font-size:10px;color:#dedede;font-family:var(--font-mono);text-transform:uppercase;">Snapshot Diff</div><strong>${escHtml(STATE.diffResult.aTarget)} vs ${escHtml(STATE.diffResult.bTarget)}</strong></div>
+        <div><div style="font-size:10px;color:var(--fg-mute);font-family:var(--font-mono);text-transform:uppercase;">Snapshot Diff</div><strong>${escHtml(STATE.diffResult.aTarget)} vs ${escHtml(STATE.diffResult.bTarget)}</strong></div>
         <div class="mono" style="display:flex;gap:14px;font-size:12px;">
           <span>Risk Delta: <strong>${STATE.diffResult.delta >= 0 ? "+" : ""}${STATE.diffResult.delta}</strong></span>
-          <span style="color:#ffffff;">New: <strong>${STATE.diffResult.added.length}</strong></span>
-          <span style="color:#4a4a4a;">Resolved: <strong>${STATE.diffResult.resolved.length}</strong></span>
+          <span style="color:var(--fg);">New: <strong>${STATE.diffResult.added.length}</strong></span>
+          <span style="color:var(--fg-mute);">Resolved: <strong>${STATE.diffResult.resolved.length}</strong></span>
         </div>
       </div>` : "";
     const rows = STATE.historyRows.length ? STATE.historyRows.map(h => `
@@ -1778,7 +1781,7 @@
       <div class="assets-stack">
         <div class="search-deck" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
           <div>
-            <div style="font-size:10px;font-family:var(--font-mono);color:#dedede;text-transform:uppercase;">Engine Diagnostics</div>
+            <div style="font-size:10px;font-family:var(--font-mono);color:var(--fg-mute);text-transform:uppercase;">Engine Diagnostics</div>
             <div style="font-family:var(--font-display);font-size:1.45rem;">Sources &amp; <span class="grad-text">Cache Management</span></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">

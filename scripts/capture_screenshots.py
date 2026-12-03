@@ -16,6 +16,7 @@ import time
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.edge.options import Options as EdgeOptions
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -51,7 +52,7 @@ def capture(
     out: pathlib.Path,
     module: str | None = None,
     wait_gone: str | None = None,
-    timeout: int = 40,
+    timeout: int = 120,
 ) -> None:
     if module:
         driver.execute_script(f"switchModule('{module}')")
@@ -81,9 +82,24 @@ def main() -> None:
     try:
         wait_ready(driver, args.base_url)
         capture(driver, out / "01-workbench.png")
+        driver.execute_script(
+            "document.querySelector('.mode-btn[data-sub=\"graph\"]')?.click()"
+        )
+        time.sleep(1.4)
+        capture(driver, out / "06-graph.png")
+        driver.execute_script(
+            "document.querySelector('.mode-btn[data-sub=\"dossier\"]')?.click()"
+        )
+        time.sleep(0.6)
         capture(driver, out / "02-module-library.png", "quick")
         capture(driver, out / "03-sources.png", "sources", wait_gone="Checking backend")
         capture(driver, out / "04-history.png", "history")
+
+        driver.find_element("tag name", "body").send_keys(Keys.CONTROL, "k")
+        time.sleep(1.0)
+        capture(driver, out / "07-palette.png")
+        driver.find_element("tag name", "body").send_keys(Keys.ESCAPE)
+        time.sleep(0.6)
 
         # Light theme uses the same token set, inverted for paper-grey surfaces.
         driver.execute_script("switchModule('workbench')")

@@ -1,252 +1,152 @@
-# IntelCore OSINT Design System: Black and Grey
+# IntelCore OSINT Design System: Black and Grey (v3)
 
-The web console and desktop GUI use a deliberately monochrome design system:
-surfaces are black and near-black, text and accents are white and grey, and
-severity is communicated by lightness rather than hue. This document lists the
-CSS custom properties defined in `static/css/console.css`, where the same palette
-is duplicated in JavaScript and Python, and the concrete steps and current
-limitations of retheming by editing tokens.
+The console, the desktop app, the landing page and the exported report HTML share
+one monochrome design language: near-black surfaces, hairline borders, mono
+micro-labels and a single accent that is simply light. Severity is communicated by
+lightness, never by hue, so the UI stays legible in greyscale and on poor displays.
 
-## Token location and theme switching
+This document is the token reference. Every value below is declared in
+`static/css/console.css`; no component hardcodes a colour.
 
-All tokens are declared in two blocks at the top of `static/css/console.css`:
+## Where the palette lives
 
-```css
-:root,
-[data-theme="dark"] { /* ~45 tokens */ }
+| Layer | File | How it consumes the theme |
+|---|---|---|
+| Web console | `static/css/console.css` | Declares every token in `:root, [data-theme="dark"]` and overrides them in `[data-theme="light"]`. All 170+ component classes reference tokens only. |
+| Web console JS | `static/js/console.js` | Inline SVG uses `style="fill:var(--fg)"` / `style="stroke:var(--line-2)"`. The entity graph expresses node type by `opacity` on `var(--fg)`, so it inverts with the theme. |
+| Desktop app | `gui.py` | The `C` palette dict mirrors the same ramp for Tkinter, which cannot read CSS. |
+| Landing page | `index.html` | A standalone page with its own copy of the tokens (it does not load the console stylesheet). |
+| Report HTML | `functions/export_manager.py` | Exported entity-graph HTML embeds fixed greys; regenerate exports after a palette change. |
 
-[data-theme="light"] { /* colour and shadow overrides */ }
-```
+## Theme switching
 
-`dashboard.html` ships with `<html lang="en" data-theme="dark">`. The theme
-toggle in the header calls `window.toggleTheme()`, which delegates to
-`applyTheme()` in `static/js/console.js`: it sets the `data-theme` attribute on
-`<html>`, stores the choice in `localStorage["intelcore_theme"]`, and swaps the
-sun/moon icons. On load the saved value is read back. The light block does not
-repeat radii or fonts, so those inherit from the `:root` declaration.
+`templates/dashboard.html` ships with `<html lang="en" data-theme="dark">`. The
+header toggle calls `toggleTheme()`, which delegates to `applyTheme()` in
+`static/js/console.js`: it sets the attribute on `<html>`, stores the choice in
+`localStorage["intelcore_theme"]` and swaps the sun/moon icon. The saved value is
+read back on load. The light block repeats colours and shadows only; radii,
+spacing and fonts are inherited from `:root`.
 
-## Core tokens
-
-`Dark` is the value in the `:root, [data-theme="dark"]` block; `Light` is the
-override in `[data-theme="light"]`.
-
-### Surfaces
+## Surfaces
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `--bg` | `#060606` | `#F1F1F1` | Application canvas; `html`, `body`, active workspace tabs |
-| `--surface` | `#0B0B0B` | `#FFFFFF` | Sidebar, top header, tab strip, form inputs, key/value label cells |
-| `--card` | `#111111` | `#FFFFFF` | Panels, buttons, cards, modals, node drawer |
-| `--card-alt` | `#171717` | `#F7F7F7` | Panel headers, table headers, button hover |
-| `--muted` | `#1E1E1E` | `#EDEDED` | Hover wash, badges, keyboard hints, tab hover |
+| `--bg` | `#08080A` | `#F2F2F4` | Application canvas, inputs, code blocks |
+| `--surface` | `#0B0B0E` | `#FFFFFF` | Sidebar, header, tab strip |
+| `--panel` | `#101014` | `#FFFFFF` | Panels, cards, modals, command deck |
+| `--panel-2` | `#14141A` | `#FAFAFB` | Panel headers, table headers, hover wash |
+| `--panel-3` | `#191920` | `#F3F3F5` | Active nav item, pressed/hover states |
 
-### Text
-
-| Token | Dark | Light | Role |
-|---|---|---|---|
-| `--fg` | `#F5F5F5` | `#0B0B0B` | Primary text, table cells, form values |
-| `--muted-fg` | `#9A9A9A` | `#5A5A5A` | Secondary labels, nav items, table headers, placeholders |
-| `--accent-text` | `#E4E4E4` | `#111111` | Active nav item, active tab label, port numbers |
-
-### Borders
+## Lines
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `--border` | `rgba(255, 255, 255, 0.08)` | `#DEDEDE` | Default 1 px separators, panel outlines, table rules |
-| `--border-hl` | `rgba(255, 255, 255, 0.20)` | `#C2C2C2` | Hover borders, scrollbar thumb, emphasis outlines |
+| `--line` | `rgba(255,255,255,0.07)` | `rgba(0,0,0,0.09)` | Default hairline: panel edges, table rows, dividers |
+| `--line-2` | `rgba(255,255,255,0.13)` | `rgba(0,0,0,0.16)` | Input and button borders, scrollbars |
+| `--line-3` | `rgba(255,255,255,0.24)` | `rgba(0,0,0,0.30)` | Focus borders, emphasis, graph edges |
 
-### Accent
-
-| Token | Dark | Light | Role |
-|---|---|---|---|
-| `--accent` | `#FFFFFF` | `#111111` | Primary accent; checkbox `accent-color` |
-| `--accent2` | `#CFCFCF` | `#3A3A3A` | Input focus border, outline-button hover, spinner head |
-| `--grad` | `linear-gradient(135deg, #FFFFFF, #A3A3A3)` | `linear-gradient(135deg, #1A1A1A, #5A5A5A)` | Brand mark background |
-| `--grad-r` | `linear-gradient(to right, #FFFFFF, #A3A3A3)` | `linear-gradient(to right, #1A1A1A, #5A5A5A)` | Primary buttons, active pills, progress fill |
-| `--on-accent` | `#0A0A0A` | `#FFFFFF` | Text/icon colour on accent gradients |
-
-### Severity scale and status tone
+## Text
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `--sev-critical` | `#FFFFFF` | `#0B0B0B` | Critical badges and risk gauge |
-| `--sev-high` | `#C9C9C9` | `#333333` | High badges |
-| `--sev-medium` | `#969696` | `#5C5C5C` | Medium badges, toast accent |
-| `--sev-low` | `#6E6E6E` | `#8A8A8A` | Low badges |
-| `--sev-safe` | `#6F6F6F` | `#A8A8A8` | Safe/clean/valid/online badges, toast left border |
-| `--ok` | `#CFCFCF` | `#2E2E2E` | Sidebar health pill and pulse dot |
+| `--fg` | `#EDEDEF` | `#0E0E11` | Primary text, values, active labels |
+| `--fg-dim` | `#A2A2AA` | `#55555F` | Secondary text, table cells |
+| `--fg-mute` | `#6E6E78` | `#8A8A95` | Micro-labels, placeholders, timestamps |
+| `--muted-fg` | `var(--fg-dim)` | `var(--fg-dim)` | Legacy alias still emitted by some renderers |
+| `--accent-text` | `var(--fg)` | `var(--fg)` | Legacy alias for emphasised text |
 
-### Shadows
+## Accent
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `--shadow-sm` | `0 1px 3px rgba(0, 0, 0, 0.35)` | `0 1px 3px rgba(0, 0, 0, 0.06)` | Cards, panels, host banner |
-| `--shadow-md` | `0 6px 18px rgba(0, 0, 0, 0.42)` | `0 4px 14px rgba(0, 0, 0, 0.08)` | Graph container and heavier panels |
-| `--shadow-lg` | `0 16px 36px rgba(0, 0, 0, 0.55)` | `0 14px 32px rgba(0, 0, 0, 0.12)` | Search deck, modals, toasts |
-| `--shadow-acc` | `0 4px 16px rgba(255, 255, 255, 0.14)` | `0 4px 16px rgba(0, 0, 0, 0.18)` | Accent elements and primary buttons |
-| `--shadow-acc-lg` | `0 8px 26px rgba(255, 255, 255, 0.22)` | `0 8px 26px rgba(0, 0, 0, 0.24)` | Primary-button hover |
+| `--accent` | `#FFFFFF` | `#0E0E11` | Primary button fill, active segment fill |
+| `--accent-ink` | `#0A0A0C` | `#FFFFFF` | Text/icon on `--accent` |
+| `--accent-soft` | `rgba(255,255,255,0.10)` | `rgba(0,0,0,0.06)` | Accent wash for selected rows |
+| `--grad` | white → `#C9C9D2` | `#1B1B21` → `#3A3A44` | Brand mark, vertical emphasis |
+| `--grad-r` | white → `#BFBFC8` | `#1B1B21` → `#4A4A55` | Horizontal emphasis |
+| `--grad-text` | white → `#9A9AA4` | `#111114` → `#6A6A75` | `grad-text` wordmark treatment |
 
-### Radii and fonts
+## Severity ramp
 
-These are declared once in `:root` and are not overridden by the light theme.
+Severity is a lightness ramp in both themes: the most urgent level is the most
+contrasting against its background. Badges are outlined squares with a 4 px dot,
+never filled pills.
+
+| Token | Dark | Light | Meaning |
+|---|---|---|---|
+| `--sev-critical` | `#F5F5F7` | `#0E0E11` | Critical / blocking |
+| `--sev-high` | `#C6C6CE` | `#33333C` | High |
+| `--sev-medium` | `#94949E` | `#5C5C68` | Medium |
+| `--sev-low` | `#6B6B75` | `#85858F` | Low / informational |
+| `--sev-safe` | `#4A4A54` | `#B0B0B8` | Safe / clean |
+| `--ok` | `#D9D9E0` | `#24242B` | Health tone (status pill, pulse dot); deliberately outside the ramp |
+
+Class mapping: `.badge-critical`, `.badge-high`, `.badge-medium`, `.badge-low`,
+`.badge-safe`. The same classes drive the risk gauge, which reads its stroke from
+the severity tokens.
+
+## Themed fragments
+
+| Token | Dark | Light | Role |
+|---|---|---|---|
+| `--pill-bg` / `--pill-bd` | `rgba(255,255,255,0.09 / 0.18)` | `rgba(0,0,0,0.05 / 0.14)` | Entity pill, active toggles |
+| `--deck-dot` | `rgba(255,255,255,0.045)` | `rgba(0,0,0,0.05)` | Dot grid on the command deck and graph canvas |
+| `--deck-glow` | `rgba(255,255,255,0.05)` | `rgba(0,0,0,0.04)` | Corner glow of the deck |
+
+## Map (GeoIP widget)
+
+| Token | Dark | Light |
+|---|---|---|
+| `--map-bg` | `#0B0B0E` | `#F7F7F9` |
+| `--map-land` | `#26262D` | `#D6D6DC` |
+| `--map-edge` | `rgba(255,255,255,0.12)` | `rgba(0,0,0,0.10)` |
+| `--map-grid` | `rgba(255,255,255,0.08)` | `rgba(0,0,0,0.08)` |
+| `--map-cross` | `rgba(255,255,255,0.20)` | `rgba(0,0,0,0.16)` |
+| `--map-halo` | `rgba(255,255,255,0.14)` | `rgba(0,0,0,0.08)` |
+| `--map-dot` / `--map-ring` | `#F2F2F4` / `#FFFFFF` | `#111114` / `#FFFFFF` |
+| `--map-label` | `#DEDEE4` | `#33333A` |
+
+The map SVG is emitted by `renderGeoMapSvg()` in `console.js` using `style`
+attributes, because SVG presentation attributes do not accept `var()`.
+
+## Elevation, geometry, typography
 
 | Token | Value | Role |
 |---|---|---|
-| `--radius` | `12px` | Panels, cards, host banner, graph container |
-| `--radius-sm` | `8px` | Buttons, icon buttons, small controls |
-| `--font-display` | `'Calistoga', Georgia, serif` | Brand name and host title |
-| `--font-sans` | `'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif` | Body copy and UI labels |
-| `--font-mono` | `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace` | Data, tables, badges, JSON, keyboard hints |
+| `--shadow-1` | `0 1px 2px` black @ 45% / 6% | Resting elevation for the brand mark and deck |
+| `--shadow-2` | `0 18px 44px` | Toasts, popovers |
+| `--shadow-3` | `0 32px 80px` | Modals, mobile drawer |
+| `--focus-ring` | `0 0 0 1px var(--fg)` | Keyboard focus outline |
+| `--r-xs` … `--r-lg` | `4px`, `6px`, `9px`, `12px` | Controls, panels, modals |
+| `--font-sans` | Inter | UI text |
+| `--font-mono` | JetBrains Mono | All data, labels, IDs |
+| `--font-display` | Inter | Titles (`host-title`, brand) |
 
-`templates/dashboard.html` loads Calistoga, Inter and JetBrains Mono from Google
-Fonts with a `preconnect` and a non-blocking stylesheet; the serif/system/mono
-fallback stacks above apply if those requests fail. Several components use
-literal radii instead of the tokens (for example modals at `14px`, browser tabs
-at `8px 8px 0 0`, pills at `999px`), so radius changes are not fully tokenised
-either.
+Type scale in practice: 9–10 px mono uppercase micro-labels (0.13–0.18 em
+tracking), 11.5–13 px body, 20 px host title, 34 px empty-state headline.
 
-## The monochrome severity rule
+## Rules for new components
 
-The UI has no hue-coded severity. Every state is a grey, and the ordering is
-lightness:
+1. Colour comes from a token. A raw `#hex` in CSS or JS is a bug unless it is a
+   documented token value.
+2. Severity means lightness. Never introduce a hue to distinguish levels; add a
+   dot, a label or a border weight instead.
+3. Depth is a 1 px border plus `--shadow-1`, not a coloured glow.
+4. Data is mono; chrome is sans. Micro-labels are uppercase mono with tracking.
+5. Anything interactive has hover (`--panel-2`) and focus (`--focus-ring`) states.
+6. Both themes must be checked: toggle the header control and screenshot with
+   `scripts/capture_screenshots.py`, which captures dark and light.
 
-- In the dark theme, the background is `#060606`; `CRITICAL` is the lightest
-  value (`#FFFFFF`) and therefore the highest contrast. Each lower severity is
-  darker.
-- In the light theme, the background is `#F1F1F1`; the ordering is inverted.
-  `CRITICAL` is the darkest value (`#0B0B0B`) and `SAFE` is the lightest.
-- `--ok` is a separate status tone, not part of the severity ramp. It is
-  near-white in dark (`#CFCFCF`) and dark grey in light (`#2E2E2E`), keeping the
-  health pill legible on the sidebar.
+## Retheming
 
-Greyscale severity ramp:
+Change token values only:
 
-| Severity | Dark hex | Light hex | Position in the ramp |
-|---|---|---|---|
-| `CRITICAL` | `#FFFFFF` | `#0B0B0B` | Maximum contrast |
-| `HIGH` | `#C9C9C9` | `#333333` | Second |
-| `MEDIUM` | `#969696` | `#5C5C5C` | Mid |
-| `LOW` | `#6E6E6E` | `#8A8A8A` | Low contrast |
-| `SAFE` | `#6F6F6F` | `#A8A8A8` | Lowest contrast |
+1. Edit the two blocks at the top of `static/css/console.css`.
+2. Mirror the ramp in `gui.py` (`C` dict) and `index.html` (`:root` block).
+3. Re-run `python scripts/capture_screenshots.py --browser chrome` against a
+   running dashboard to verify both themes.
+4. Regenerate `docs/charts/*.png` (`scripts/make_charts.py`) so documentation
+   charts match the palette.
 
-`--sev-safe` (`#6F6F6F`) is one 8-bit step lighter than `--sev-low` (`#6E6E6E`)
-in the dark theme, so the two are effectively the same lightness; they are
-distinguished by context (badge text and background alpha) rather than by the
-value alone. In the light theme the ramp is strictly ordered.
-
-Severity is applied through `.badge-critical` … `.badge-safe`, which combine the
-severity colour with a translucent white/black wash and border, and through
-`.toast`, whose left border is `--sev-safe`. The risk gauge and graph repeat the
-same idea in JavaScript (see below).
-
-## Where the palette is duplicated
-
-CSS custom properties are the primary source, but three consumers hardcode
-colours and do not read the tokens.
-
-### `static/css/console.css`
-
-The token blocks cover the shell, sidebar, panels, tables, buttons, badges and
-modals. Many component rules still contain literal values, notably:
-
-- the search deck (`.search-deck`, `.deck-input`, `.deck-select`, chips, pivot
-  links, module toggles) uses `#0f0f0f`, `#060606`, `#1a1a1a`, `#fafafa`,
-  `#e6e6e6`, `#a6a6a6`, `#6b6b6b` and alpha-white overlays;
-- the live feed, JSON viewer and graph containers use `#000000`, `#060606`,
-  `#cfcfcf`, `#4a4a4a`;
-- module status dots use `#6b6b6b`, `#e6e6e6`, `#4a4a4a`, `#ffffff`.
-
-Those literals are why a token-only edit changes the general chrome but not the
-command deck or telemetry components.
-
-### `static/js/console.js`
-
-Inline SVG and graph code uses literal hex values:
-
-| Location | Values |
-|---|---|
-| `riskGaugeSvg()` | `CRITICAL` `#ffffff`, `HIGH` `#c9c9c9`, `MEDIUM` `#969696`, otherwise `#e6e6e6`; track `rgba(255,255,255,0.2)` |
-| `typeColors` | `domain` `#FFFFFF`, `ip` `#4a4a4a`, `asn` `#e6e6e6`, `subdomain` `#b8b8b8`, `cloud_bucket` `#8f8f8f`, `github_repo` `#787878`, `api_endpoint` `#a8a8a8`, `email` `#c4c4c4`, `prefix` `#8a8a8a` |
-| Graph legend | The same pairs as `typeColors`, plus the literal legend labels |
-| Graph nodes | Card fill `#151515`, label `#fafafa`, default stroke `rgba(255,255,255,0.28)`, selected stroke `#e6e6e6`, type stripe from `typeColors` |
-| Geo map | Continent fill `rgba(70,70,70,0.55)`, graticule `rgba(255,255,255,0.12)`, marker `#e6e6e6`/`#fff`, label `#dedede`, empty-state text `#6b6b6b` |
-| Snapshot diff | Added `#ffffff`, resolved `#4a4a4a` |
-
-### `gui.py`
-
-The Tkinter client defines its own dictionary `C` (lines 17-35). The names are
-semantic but the values are the same black/grey ramp:
-
-| Key | Value | Intended role |
-|---|---|---|
-| `bg` | `#060606` | Window background |
-| `sidebar` | `#080808` | Sidebar |
-| `card` | `#111111` | Card |
-| `card2` | `#171717` | Alternate card |
-| `border` | `#2a2a2a` | Border |
-| `cyan` | `#f2f2f2` | Primary |
-| `cyan_d` | `#b0b0b0` | Primary hover/pressed |
-| `purple` | `#8a8a8a` | Secondary |
-| `green` | `#d0d0d0` | Success |
-| `amber` | `#a6a6a6` | Warning |
-| `red` | `#e0e0e0` | Danger |
-| `text` | `#f5f5f5` | Body text |
-| `muted` | `#9a9a9a` | Secondary text |
-| `dim` | `#5c5c5c` | Dim borders/minor text |
-| `white` | `#ffffff` | Maximum emphasis |
-| `glow` | `#f2f2f222` | Translucent glow |
-| `card_hl` | `#1c1c1c` | Card hover |
-
-The key names (`cyan`, `purple`, `green`, `amber`, `red`) are historical: none of
-the values are chromatic.
-
-### `functions/export_manager.py`
-
-`export_graph_html()` writes a standalone HTML file with its own palette, because
-the exported graph must render without the application stylesheet:
-
-| Element | Value |
-|---|---|
-| Page background | `#0b0b0b` |
-| Text | `#e6e6e6` |
-| Header background / border | `#111111` / `#1c1c1c` |
-| Badge background / text | `#1a1a1a` / `#b8b8b8` |
-| Edge stroke | `#262626`, width `1.5` |
-| Node type colours | `domain` `#b8b8b8`, `ip` `#4a4a4a`, `asn` `#8a8a8a`, `subdomain` `#6e6e6e`, `cloud_bucket` `#8f8f8f`, `github_repo` `#787878`, `api_endpoint` `#a8a8a8`, `email` `#c4c4c4`, fallback `#6b6b6b` |
-| `CRITICAL` node fill | `#f2f2f2` |
-
-The export's type colours are not identical to `console.js`: the export uses
-`domain #b8b8b8` and `asn #8a8a8a`, while the console uses `domain #FFFFFF` and
-`asn #e6e6e6`. A retheme must decide which mapping is canonical and update both.
-
-## How to retheme
-
-The intended workflow is to edit tokens only. Within the current code that is
-sufficient for token-driven chrome, and the following procedure keeps the two
-themes consistent:
-
-1. Edit the `:root, [data-theme="dark"]` block in `static/css/console.css`.
-   Change values, not names; every component references the names.
-2. Mirror each changed colour in `[data-theme="light"]`. Tokens that are absent
-   from that block (`--radius`, `--radius-sm`, the three font stacks) inherit, so
-   leave them alone unless the change is theme-independent. The light block does
-   override all six accent tokens, all six severity/status tokens, both border
-   tokens, all surface/text tokens and all five shadows.
-3. Keep the inversion contract: if dark `--sev-critical` is the lightest grey,
-   light `--sev-critical` must be the darkest, otherwise the severity ramp loses
-   its contrast on one theme.
-4. Reconcile the duplicated palettes described above. A token-only change will
-   not update `riskGaugeSvg()`/`typeColors` in `console.js`, the `C` dictionary in
-   `gui.py`, the export HTML in `export_manager.py`, or the literal colours in the
-   search deck and telemetry rules in `console.css`.
-5. To make those consumers token-driven (a code change, not a token edit), read
-   the computed values at runtime with
-   `getComputedStyle(document.documentElement).getPropertyValue("--sev-critical")`
-   and inject the same variables into the exported graph's `<style>` block. Until
-   that refactor lands, treat the CSS tokens and the three duplicated palettes as
-   one palette that must be changed together.
-
-A quick verification pass after a retheme: load `/`, toggle the theme twice,
-check the severity badges in a findings table, the risk gauge, the sidebar health
-pill, the module status dots and an exported graph HTML file. Those cover the CSS
-tokens, the inline SVG palette and the export palette respectively.
+Current limitation: exported report HTML (`functions/export_manager.py`) embeds
+fixed grey values, so it does not follow the theme automatically.

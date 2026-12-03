@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="/static/css/console.css?v=9">
+  <link rel="stylesheet" href="/static/css/console.css?v=10">
 </head>
 <body>
 <div class="mobile-backdrop" id="mobileBackdrop" onclick="closeMobileDrawer()"></div>
@@ -113,6 +113,10 @@
           <!-- Unified Search & Recon Command Bar -->
           <div class="search-deck" id="commandDeck">
             <div class="deck-glow" aria-hidden="true"></div>
+            <div class="deck-head">
+              <span class="deck-label">Target Query</span>
+              <span class="deck-hint">Enter runs · Ctrl+K palette · Esc closes</span>
+            </div>
             <div class="search-row">
               <div class="input-icon-wrap">
                 <span class="in-icon">
@@ -274,6 +278,6 @@
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=9"></script>
+<script src="/static/js/console.js?v=10"></script>
 </body>
 </html>

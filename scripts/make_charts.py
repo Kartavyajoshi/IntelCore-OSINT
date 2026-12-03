@@ -21,18 +21,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 
-BG = "#060606"
-PANEL = "#0F0F0F"
-FG = "#F5F5F5"
-MUTED = "#9A9A9A"
-GRID = "#2A2A2A"
+BG = "#08080A"
+PANEL = "#101014"
+FG = "#EDEDEF"
+MUTED = "#9A9AA4"
+GRID = "#26262D"
 
 SEV_COLORS = {
-    "CRITICAL": "#FFFFFF",
-    "HIGH": "#C9C9C9",
-    "MEDIUM": "#969696",
-    "LOW": "#6E6E6E",
-    "SAFE": "#4A4A4A",
+    "CRITICAL": "#F5F5F7",
+    "HIGH": "#C6C6CE",
+    "MEDIUM": "#94949E",
+    "LOW": "#6B6B75",
+    "SAFE": "#4A4A54",
 }
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "SAFE"]
 

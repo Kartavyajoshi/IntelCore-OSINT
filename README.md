@@ -228,16 +228,27 @@ IntelCore is designed for security researchers and investigators who need to go 
 
 ## 🖤 Interface
 
-The console is monochrome by design: near-black surfaces, greyscale borders, and
-severity expressed through lightness instead of hue. The web dashboard, the
-standalone landing page, the Tkinter desktop app and the exported report HTML all
-draw from one token set, so retheming is a token edit rather than a rewrite.
+The console is a monochrome, instrument-grade UI: near-black surfaces, hairline
+borders, mono micro-labels and one accent that is simply light. Severity is
+expressed through lightness instead of hue, so nothing depends on colour
+perception. The web dashboard, the standalone landing page, the Tkinter desktop
+app and the exported report HTML all draw from one token set, so retheming is a
+token edit rather than a rewrite.
+
+The layout is a persistent sidebar rail plus a workspace column: a target query
+deck with profile selection and live telemetry, a segmented dossier / graph / JSON
+switch, and panel-based results. Every preview below is a real capture of the
+running dashboard.
 
 | Host dossier workbench | OSINT reconnaissance matrix |
 |---|---|
 | ![Host dossier workbench](screenshots/01-workbench.png) | ![OSINT reconnaissance matrix](screenshots/02-module-library.png) |
-| **Sources & cache** | **History & exports** |
-| ![Sources and cache](screenshots/03-sources.png) | ![History and exports](screenshots/04-history.png) |
+| **Entity graph** | **Sources & cache** |
+| ![Interactive entity graph](screenshots/06-graph.png) | ![Sources and cache](screenshots/03-sources.png) |
+| **History & exports** | **Light theme** |
+| ![History and exports](screenshots/04-history.png) | ![Light theme workbench](screenshots/05-workbench-light.png) |
+| **Command palette** | |
+| ![Command palette](screenshots/07-palette.png) | |
 
 Regenerate the screenshots against a running dashboard:
 
@@ -246,7 +257,7 @@ python cli.py web --port 5055
 python scripts/capture_screenshots.py --base-url http://127.0.0.1:5055 --browser chrome
 ```
 
-The token reference and the greyscale severity ramp are documented in
+The token reference, the severity ramp and the retheme procedure are documented in
 [docs/THEME.md](docs/THEME.md).
 
 ---
