@@ -95,6 +95,15 @@ def main() -> None:
         capture(driver, out / "03-sources.png", "sources", wait_gone="Checking backend")
         capture(driver, out / "04-history.png", "history")
 
+        driver.execute_script("switchModule('workbench')")
+        time.sleep(0.8)
+        for sub, name in (("surface", "08-surface.png"), ("timeline", "09-timeline.png")):
+            driver.execute_script(f"document.querySelector('.mode-btn[data-sub=\"{sub}\"]')?.click()")
+            time.sleep(1.2)
+            capture(driver, out / name)
+        driver.execute_script("document.querySelector('.mode-btn[data-sub=\"triage\"]')?.click()")
+        time.sleep(0.8)
+
         driver.find_element("tag name", "body").send_keys(Keys.CONTROL, "k")
         time.sleep(1.0)
         capture(driver, out / "07-palette.png")

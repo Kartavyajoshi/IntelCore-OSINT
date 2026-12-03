@@ -367,3 +367,25 @@ first. `get_recent_scans()` returns the `scans` table without module payloads;
 `/api/history` uses the former, `/api/history/<id>` the latter. Because of the
 unique target constraint, history contains the latest scan per target rather
 than every run.
+
+## Client-side case model
+
+The scan pipeline is server-side; the analyst layer is deliberately not. `console.js`
+keeps a case file per target in `localStorage` under `intelcore_cases_v1`:
+
+```text
+{ "<target>": {
+    status: "new" | "review" | "escalated" | "closed",
+    notes: [{ id, ts, text }],
+    dispositions: { "<category>|<title>": "open" | "ack" | "follow" | "fp" },
+    audit: [{ ts, kind, text }],       // status changes, triage decisions
+    updatedAt: 0
+} }
+```
+
+`caseFor(target)` reads it, `mutateCase(target, fn)` writes it and appends audit
+entries, and the renderers (`renderTriageSubTab`, `renderTimelineSubTab`,
+`renderNotebook`) read from it. Nothing is posted to Flask, so the API stays
+stateless and a case file can never corrupt scan data. `openReportPreview()` appends
+the analyst appendix (`analystBriefMarkdown`) to the server-generated markdown
+before the brief is shown or copied.

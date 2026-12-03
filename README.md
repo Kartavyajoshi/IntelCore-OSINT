@@ -226,6 +226,36 @@ IntelCore is designed for security researchers and investigators who need to go 
 
 ---
 
+## 🔎 Investigator Workflow
+
+A scan is evidence; a case is the work done on it. The console is built around
+that difference, so a result is something you can triage, annotate and hand over
+rather than a wall of panels.
+
+```text
+Case queue ──► Triage ──► Notebook ──► Activity ──► Brief
+     ▲             │          │           │          │
+     └─────────────┴──────────┴───────────┴──────────┘
+             state persists per target
+```
+
+- **Case queue** — saved targets with a status dot and last risk score.
+- **Triage** — the default view, ranked by severity. Each finding carries
+  confidence, category, source, evidence and remediation, plus one of four
+  dispositions: *open*, *acknowledged*, *follow-up* or *false positive*.
+- **Notebook** — case status (`New → In review → Escalated → Closed`),
+  timestamped notes and a one-click IOC list.
+- **Timeline** — scan evidence and your own actions in one ordered history.
+- **Brief** — the generated report plus an analyst appendix with the status,
+  triage counts, notes, dispositions and activity log.
+
+Case state is stored per target in the browser (`localStorage`), so triage
+survives reloads and the scans stay in SQLite for anyone else to reload. Full
+detail, including the storage schema and keyboard shortcuts, is in
+[docs/WORKFLOW.md](docs/WORKFLOW.md).
+
+---
+
 ## 🖤 Interface
 
 The console is a monochrome, instrument-grade UI: near-black surfaces, hairline
@@ -240,21 +270,24 @@ deck with profile selection and live telemetry, a segmented dossier / graph / JS
 switch, and panel-based results. Every preview below is a real capture of the
 running dashboard.
 
-| Host dossier workbench | OSINT reconnaissance matrix |
+| Triage board with the case notebook | Case activity timeline |
 |---|---|
-| ![Host dossier workbench](screenshots/01-workbench.png) | ![OSINT reconnaissance matrix](screenshots/02-module-library.png) |
-| **Entity graph** | **Sources & cache** |
-| ![Interactive entity graph](screenshots/06-graph.png) | ![Sources and cache](screenshots/03-sources.png) |
-| **History & exports** | **Light theme** |
-| ![History and exports](screenshots/04-history.png) | ![Light theme workbench](screenshots/05-workbench-light.png) |
-| **Command palette** | |
-| ![Command palette](screenshots/07-palette.png) | |
+| ![Triage board](screenshots/10-case-triage.png) | ![Case timeline](screenshots/11-case-timeline.png) |
+| **Surface inventory** | **Entity graph** |
+| ![Surface inventory](screenshots/08-surface.png) | ![Entity graph](screenshots/06-graph.png) |
+| **OSINT reconnaissance matrix** | **Command palette** |
+| ![OSINT reconnaissance matrix](screenshots/02-module-library.png) | ![Command palette](screenshots/07-palette.png) |
+| **Sources & cache** | **Light theme** |
+| ![Sources and cache](screenshots/03-sources.png) | ![Light theme](screenshots/05-workbench-light.png) |
+| **History & exports** | |
+| ![History and exports](screenshots/04-history.png) | |
 
 Regenerate the screenshots against a running dashboard:
 
 ```bash
 python cli.py web --port 5055
 python scripts/capture_screenshots.py --base-url http://127.0.0.1:5055 --browser chrome
+python scripts/capture_case_flow.py --base-url http://127.0.0.1:5055   # triage + timeline
 ```
 
 The token reference, the severity ramp and the retheme procedure are documented in
@@ -371,6 +404,7 @@ IntelCore-OSINT/
 | [docs/CLI.md](docs/CLI.md) | Every subcommand and flag with examples |
 | [docs/API.md](docs/API.md) | Flask JSON API, async job lifecycle, exports |
 | [docs/MODULES.md](docs/MODULES.md) | Module catalogue, extra probes, external tools, native fallback |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | Case lifecycle, triage dispositions, notebook storage, shortcuts |
 | [docs/THEME.md](docs/THEME.md) | Black-and-grey design tokens and severity ramp |
 
 ---

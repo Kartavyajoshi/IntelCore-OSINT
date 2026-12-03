@@ -3,7 +3,7 @@
   "use strict";
 
   const MODULE_META = {
-    workbench: { section: "Investigations", label: "Host Dossier" },
+    workbench: { section: "Investigations", label: "Case File" },
     quick:     { section: "Investigations", label: "OSINT Matrix" },
     history:   { section: "Archive & Engine", label: "History & Exports" },
     sources:   { section: "Archive & Engine", label: "Sources & Cache" }
@@ -41,7 +41,7 @@
       module: mod,
       selectedModules: [...DEFAULT_SELECTED],
       pickerOpen: false,
-      subTab: "dossier",
+      subTab: "triage",
       surfaceFilter: "ALL",
       scanning: false,
       cancelled: false,
@@ -95,11 +95,72 @@
     sources: [],
     quickTarget: "nmap.org",
     matrixFilter: "ALL",
-    theme: "dark"
+    theme: "dark",
+    notebookOpen: (localStorage.getItem("intelcore_notebook_open") ?? "1") === "1"
   };
 
   function getActiveTab() {
     return STATE.tabs.find(t => t.id === STATE.activeTabId) || STATE.tabs[0];
+  }
+
+  /* ─── Case file: analyst state persisted per target ───
+     The scan is evidence; the case is the analyst's work on it. Status,
+     notes, per-finding dispositions and an audit trail survive reloads. */
+  const CASE_STORE = "intelcore_cases_v1";
+  const CASE_STATUS = {
+    new: { label: "New", cls: "is-new" },
+    review: { label: "In review", cls: "is-review" },
+    escalated: { label: "Escalated", cls: "is-escalated" },
+    closed: { label: "Closed", cls: "is-closed" }
+  };
+  const DISPOSITIONS = [
+    ["open", "Open"],
+    ["ack", "Acknowledged"],
+    ["follow", "Follow-up"],
+    ["fp", "False positive"]
+  ];
+
+  function loadCases() {
+    try { return JSON.parse(localStorage.getItem(CASE_STORE) || "{}") || {}; } catch { return {}; }
+  }
+  function saveCases(cases) {
+    try { localStorage.setItem(CASE_STORE, JSON.stringify(cases)); } catch {}
+  }
+  function caseKeyFor(target) {
+    return String(target || "").trim().toLowerCase() || "untitled";
+  }
+  function caseFor(target) {
+    const cases = loadCases();
+    const key = caseKeyFor(target);
+    if (!cases[key]) cases[key] = { status: "new", notes: [], dispositions: {}, audit: [], updatedAt: 0 };
+    const rec = cases[key];
+    rec.notes = Array.isArray(rec.notes) ? rec.notes : [];
+    rec.audit = Array.isArray(rec.audit) ? rec.audit : [];
+    rec.dispositions = rec.dispositions || {};
+    return { key, rec, cases };
+  }
+  function mutateCase(target, fn) {
+    const { rec, cases } = caseFor(target);
+    fn(rec);
+    rec.updatedAt = Date.now();
+    saveCases(cases);
+    return rec;
+  }
+  function auditCase(rec, kind, text) {
+    rec.audit.unshift({ ts: Date.now(), kind, text });
+    rec.audit = rec.audit.slice(0, 120);
+  }
+  function findingKey(f, idx) {
+    return `${f.cat || "F"}|${f.title || idx}`;
+  }
+  function dispositionOf(rec, f, idx) {
+    return rec.dispositions[findingKey(f, idx)] || "open";
+  }
+  function fmtTs(ts) {
+    if (!ts) return "—";
+    try {
+      return new Date(ts).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch { return String(ts); }
   }
 
   function showToast(msg, color) {
@@ -491,7 +552,7 @@
     tab.events = [{ message: `[${new Date().toLocaleTimeString("en-GB")}] Initializing ${mod} investigation on ${target}…`, status: "info" }];
     tab.showFeed = true;
     tab.telemetry = `Running ${mod} on ${target}…`;
-    tab.subTab = "dossier";
+    tab.subTab = "triage";
     renderWorkbench();
 
     const started = performance.now();
@@ -950,10 +1011,19 @@
     updateProgressUI(tab);
 
     document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.sub === tab.subTab));
-    document.getElementById("cntFindings").textContent = String(tab.findings.length);
-    document.getElementById("cntGraph").textContent = String((tab.graph.nodes || []).length);
-    document.getElementById("cntHistory").textContent = String(STATE.historyRows.length);
+    const setCount = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(value);
+    };
+    const surfaceCount = (tab.assetsData.subdomains || []).length + (tab.assetsData.ports || []).length;
+    const { rec } = caseFor(tab.target);
+    setCount("cntFindings", tab.findings.length);
+    setCount("cntSurface", surfaceCount);
+    setCount("cntGraph", (tab.graph.nodes || []).length);
+    setCount("cntTimeline", tab.findings.length + rec.notes.length + rec.audit.length);
+    setCount("cntHistory", STATE.historyRows.length);
     renderSubTabContent(tab);
+    renderNotebook(tab);
   }
 
   window.switchSubTab = sub => { getActiveTab().subTab = sub; renderWorkbench(); };
@@ -961,8 +1031,10 @@
 
   function renderSubTabContent(tab) {
     const pane = document.getElementById("wbSubContent");
-    if (tab.subTab === "graph") renderGraphSubTab(tab, pane);
-    else if (tab.subTab === "history") renderHistorySubTab(tab, pane);
+    if (tab.subTab === "triage") renderTriageSubTab(tab, pane);
+    else if (tab.subTab === "graph") renderGraphSubTab(tab, pane);
+    else if (tab.subTab === "timeline") renderTimelineSubTab(tab, pane);
+    else if (tab.subTab === "history" || tab.subTab === "raw") renderHistorySubTab(tab, pane);
     else renderHostDossier(tab, pane);
   }
 
@@ -1364,6 +1436,295 @@
     showToast("Finding details copied to clipboard.");
   };
 
+
+
+  /* ─── Case header: identity, risk and state, shared by triage and timeline ─── */
+  function caseHeaderHtml(tab) {
+    const { rec } = caseFor(tab.target);
+    const st = CASE_STATUS[rec.status] || CASE_STATUS.new;
+    const s = tab.summary;
+    const meta = [s.entityType, s.primaryIp !== "—" ? s.primaryIp : "", s.asn !== "—" ? s.asn : "", s.isp !== "—" ? s.isp : "", s.ts && s.ts !== "—" ? `scan ${s.ts}` : ""]
+      .filter(Boolean)
+      .join("  ·  ");
+    const open = (tab.findings || []).filter((f, i) => dispositionOf(rec, f, i) === "open").length;
+    return `
+      <section class="case-header">
+        <div class="case-id">
+          ${riskGaugeSvg(s.riskScore, s.riskLevel)}
+          <div class="case-id-text">
+            <div class="case-title mono">${escHtml(s.target || tab.target || "—")}</div>
+            <div class="case-sub mono">${escHtml(meta || "no scan data yet")}</div>
+          </div>
+        </div>
+        <div class="case-facts">
+          <span class="case-status ${st.cls}">${escHtml(st.label)}</span>
+          <span class="case-fact"><b>${open}</b> open</span>
+          <span class="case-fact"><b>${(tab.findings || []).length}</b> findings</span>
+          <span class="case-fact"><b>${s.sources || 0}</b> modules</span>
+        </div>
+      </section>`;
+  }
+
+  /* ─── Triage: the analyst's queue, ranked by severity ─── */
+  function renderTriageSubTab(tab, pane) {
+    const { rec } = caseFor(tab.target);
+    const findings = tab.findings || [];
+    const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, SAFE: 4 };
+    const counts = { ALL: findings.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, SAFE: 0 };
+    findings.forEach(f => { if (counts[f.sev] !== undefined) counts[f.sev]++; });
+
+    const dispCount = { open: 0, ack: 0, follow: 0, fp: 0 };
+    findings.forEach((f, i) => { dispCount[dispositionOf(rec, f, i)]++; });
+
+    const filtered = findings
+      .map((f, idx) => ({ f, idx }))
+      .filter(({ f }) => tab.sevFilter === "ALL" || f.sev === tab.sevFilter)
+      .sort((a, b) => (order[a.f.sev] ?? 9) - (order[b.f.sev] ?? 9) || String(a.f.title).localeCompare(String(b.f.title)));
+
+    const summary = `
+      <div class="triage-summary">
+        <div class="triage-kpis">
+          ${[["Findings", findings.length], ["Untriaged", dispCount.open], ["Follow-up", dispCount.follow], ["False positive", dispCount.fp]]
+            .map(([lbl, val]) => `<div class="triage-kpi"><span class="triage-kpi-val">${val}</span><span class="triage-kpi-lbl">${lbl}</span></div>`).join("")}
+        </div>
+        <div class="triage-filter">
+          ${["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "SAFE"].map(sv =>
+            `<button class="pill-btn ${tab.sevFilter === sv ? "active" : ""}" onclick="setSevFilter('${sv}')">${sv} (${counts[sv]})</button>`).join("")}
+        </div>
+      </div>`;
+
+    const cards = filtered.map(({ f, idx }) => {
+      const disp = dispositionOf(rec, f, idx);
+      const ev = f.evidence && typeof f.evidence === "object" ? f.evidence : {};
+      const evList = Array.isArray(ev.evidence) ? ev.evidence.filter(Boolean) : [];
+      const dispLabel = (DISPOSITIONS.find(([k]) => k === disp) || ["", "Open"])[1];
+      return `
+        <article class="triage-card" data-sev="${escHtml(f.sev)}">
+          <div class="triage-card-head">
+            <span class="badge badge-${String(f.sev).toLowerCase()}">${escHtml(f.sev)}</span>
+            <h3 class="triage-title">${escHtml(f.title)}</h3>
+            <span class="triage-chip">${escHtml(f.cat)}</span>
+            <span class="triage-chip">conf ${escHtml(f.conf)}</span>
+            ${disp !== "open" ? `<span class="triage-flag is-${escHtml(disp)}">${escHtml(dispLabel)}</span>` : ""}
+          </div>
+          ${f.desc ? `<p class="triage-desc">${escHtml(f.desc)}</p>` : ""}
+          ${evList.length ? `<div class="triage-evidence-chips">${evList.slice(0, 8).map(x =>
+            `<button class="pivot-link" data-pivot="${escHtml(x)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">${escHtml(x)}</button>`).join("")}</div>` : ""}
+          ${ev.source || ev.confidence ? `<div class="triage-source mono">source ${escHtml(ev.source || "module")} · confidence ${escHtml(ev.confidence || f.conf || "—")}</div>` : ""}
+          ${f.remediation ? `<div class="triage-remed"><span class="triage-remed-lbl">Remediation</span>${escHtml(f.remediation)}</div>` : ""}
+          <div class="triage-foot">
+            <div class="triage-dispo" role="group" aria-label="Triage disposition">
+              ${DISPOSITIONS.map(([k, lbl]) =>
+                `<button class="disp-btn ${disp === k ? "active" : ""} is-${k}" data-idx="${idx}" data-disp="${k}" onclick="setDisposition(this.dataset.idx, this.dataset.disp)">${lbl}</button>`).join("")}
+            </div>
+            <div class="triage-tools">
+              <button class="btn btn-ghost btn-xs" onclick="noteFromFinding(${idx})">Note</button>
+              <button class="btn btn-ghost btn-xs" onclick="copyFinding(${idx})">Copy JSON</button>
+            </div>
+          </div>
+          ${Object.keys(ev).length ? `<details class="triage-raw"><summary>Evidence &amp; source data</summary><pre class="json-code">${escHtml(JSON.stringify(ev, null, 2).slice(0, 4000))}</pre></details>` : ""}
+        </article>`;
+    }).join("");
+
+    pane.innerHTML = `
+      ${caseHeaderHtml(tab)}
+      ${summary}
+      <div class="triage-list">
+        ${cards || `<div class="empty-state"><h3>Nothing in this severity</h3><p>No findings match the current filter. Widen the filter or run another scan.</p></div>`}
+      </div>`;
+  }
+
+  /* ─── Timeline: case activity + scan evidence in one history ─── */
+  function renderTimelineSubTab(tab, pane) {
+    const { rec } = caseFor(tab.target);
+    const activity = [];
+    rec.audit.forEach(a => activity.push({ ts: a.ts, kind: a.kind, text: a.text }));
+    rec.notes.forEach(n => activity.push({ ts: n.ts, kind: "note", text: n.text }));
+    activity.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+    const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, SAFE: 4 };
+    const evidence = (tab.findings || [])
+      .map(f => f)
+      .sort((a, b) => (order[a.sev] ?? 9) - (order[b.sev] ?? 9));
+
+    const activityHtml = activity.length
+      ? activity.map(a => `
+          <div class="tl-row">
+            <span class="tl-time mono">${escHtml(fmtTs(a.ts))}</span>
+            <span class="tl-dot ${a.kind === "note" ? "is-note" : a.kind === "triage" ? "is-triage" : "is-status"}"></span>
+            <div class="tl-body">
+              <span class="tl-kind mono">${escHtml(a.kind)}</span>
+              <p>${escHtml(a.text)}</p>
+            </div>
+          </div>`).join("")
+      : `<div class="tl-empty">No analyst activity yet. Notes and triage decisions you record appear here, which makes the case defensible later.</div>`;
+
+    const evidenceHtml = evidence.length
+      ? evidence.map(f => `
+          <div class="tl-row">
+            <span class="tl-time mono">${escHtml(tab.summary.ts || "scan")}</span>
+            <span class="tl-dot sev" data-sev="${escHtml(f.sev)}"></span>
+            <div class="tl-body">
+              <span class="tl-kind mono">${escHtml(f.cat)}</span>
+              <p>${escHtml(f.title)}</p>
+            </div>
+          </div>`).join("")
+      : `<div class="tl-empty">No scan evidence yet.</div>`;
+
+    pane.innerHTML = `
+      ${caseHeaderHtml(tab)}
+      <div class="timeline">
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Case Activity</span><span class="badge">${activity.length}</span></div>
+          <div class="tl-list">${activityHtml}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Scan Evidence</span><span class="badge">${evidence.length}</span></div>
+          <div class="tl-list">${evidenceHtml}</div>
+        </div>
+      </div>`;
+  }
+
+  /* ─── Notebook rail: status, notes and indicators for the active case ─── */
+  function renderNotebook(tab) {
+    const rail = document.getElementById("notebookRail");
+    const body = document.getElementById("caseBody");
+    if (!rail || !body) return;
+
+    const open = !!STATE.notebookOpen;
+    body.classList.toggle("has-notebook", open);
+    rail.style.display = open ? "" : "none";
+    if (!open) return;
+
+    const { rec } = caseFor(tab.target);
+    const findings = tab.findings || [];
+    const dispCount = { open: 0, ack: 0, follow: 0, fp: 0 };
+    findings.forEach((f, i) => { dispCount[dispositionOf(rec, f, i)]++; });
+
+    const iocSource = [
+      ...findings.flatMap(f => f.assets || []),
+      ...(tab.assetsData.subdomains || []),
+      ...(tab.assetsData.ports || []).map(p => typeof p === "object" ? (p.port || p.value) : p)
+    ].filter(Boolean).map(String);
+    const iocs = [...new Set(iocSource)].slice(0, 16);
+
+    rail.innerHTML = `
+      <div class="notebook-head">
+        <span class="notebook-title mono">Case Notebook</span>
+        <button class="icon-btn" onclick="toggleNotebook()" title="Hide notebook" aria-label="Hide notebook">×</button>
+      </div>
+      <div class="notebook-status" role="group" aria-label="Case status">
+        ${Object.entries(CASE_STATUS).map(([k, v]) =>
+          `<button class="status-btn ${rec.status === k ? "active" : ""} ${v.cls}" onclick="setCaseStatus('${k}')">${v.label}</button>`).join("")}
+      </div>
+      <div class="notebook-sec">
+        <div class="notebook-lbl">Triage</div>
+        <div class="notebook-counts mono">${dispCount.open} open · ${dispCount.ack} ack · ${dispCount.follow} follow · ${dispCount.fp} FP</div>
+      </div>
+      <div class="notebook-sec">
+        <div class="notebook-lbl">Notes</div>
+        <div class="note-list">
+          ${rec.notes.length ? rec.notes.map(n => `
+            <div class="note-row">
+              <div class="note-meta"><span class="mono">${escHtml(fmtTs(n.ts))}</span><button class="note-del" data-id="${escHtml(n.id)}" onclick="deleteNote(this.dataset.id)" aria-label="Delete note">×</button></div>
+              <p>${escHtml(n.text)}</p>
+            </div>`).join("") : `<p class="notebook-empty">No notes yet. Record observations, hypotheses or the next step.</p>`}
+        </div>
+        <textarea id="noteInput" class="note-input" rows="3" placeholder="Observation, hypothesis, next step…"></textarea>
+        <button class="btn btn-primary btn-sm note-add" onclick="addNote()">Add note</button>
+      </div>
+      <div class="notebook-sec">
+        <div class="notebook-lbl">Indicators <button class="btn btn-ghost btn-xs" onclick="copyAllIocs()">Copy all</button></div>
+        <div class="ioc-list">
+          ${iocs.length ? iocs.map(x => `<button class="ioc" data-ioc="${escHtml(x)}" onclick="copyText(this.dataset.ioc)">${escHtml(x)}</button>`).join("") : `<p class="notebook-empty">No indicators extracted yet.</p>`}
+        </div>
+      </div>`;
+  }
+
+  /* ─── Notebook actions ─── */
+  window.toggleNotebook = () => {
+    STATE.notebookOpen = !STATE.notebookOpen;
+    try { localStorage.setItem("intelcore_notebook_open", STATE.notebookOpen ? "1" : "0"); } catch {}
+    renderNotebook(getActiveTab());
+  };
+
+  window.addNote = () => {
+    const input = document.getElementById("noteInput");
+    const text = ((input && input.value) || "").trim();
+    if (!text) { showToast("Write a note first"); return; }
+    const tab = getActiveTab();
+    mutateCase(tab.target, rec => {
+      rec.notes.unshift({ id: String(Date.now()), ts: Date.now(), text });
+    });
+    showToast("Note saved to case");
+    renderWorkbench();
+  };
+
+  window.deleteNote = id => {
+    const tab = getActiveTab();
+    mutateCase(tab.target, rec => { rec.notes = rec.notes.filter(n => n.id !== id); });
+    renderWorkbench();
+  };
+
+  window.setCaseStatus = status => {
+    if (!CASE_STATUS[status]) return;
+    const tab = getActiveTab();
+    mutateCase(tab.target, rec => {
+      rec.status = status;
+      auditCase(rec, "status", `Case status set to ${CASE_STATUS[status].label}`);
+    });
+    showToast(`Case marked ${CASE_STATUS[status].label}`);
+    renderWorkbench();
+  };
+
+  window.setDisposition = (idx, disp) => {
+    const tab = getActiveTab();
+    const i = Number(idx);
+    const f = tab.findings[i];
+    if (!f) return;
+    mutateCase(tab.target, rec => {
+      rec.dispositions[findingKey(f, i)] = disp;
+      const label = (DISPOSITIONS.find(([k]) => k === disp) || ["", disp])[1];
+      auditCase(rec, "triage", `${f.title} → ${label}`);
+    });
+    renderWorkbench();
+  };
+
+  window.noteFromFinding = idx => {
+    const tab = getActiveTab();
+    const f = tab.findings[Number(idx)];
+    if (!f) return;
+    STATE.notebookOpen = true;
+    try { localStorage.setItem("intelcore_notebook_open", "1"); } catch {}
+    renderNotebook(tab);
+    const input = document.getElementById("noteInput");
+    if (input) { input.value = `${f.title} — `; input.focus(); }
+  };
+
+  window.copyFinding = idx => {
+    const f = getActiveTab().findings[Number(idx)];
+    if (!f) return;
+    window.copyText(JSON.stringify(f, null, 2));
+  };
+
+  window.copyAllIocs = () => {
+    const rail = document.getElementById("notebookRail");
+    if (!rail) return;
+    const text = [...rail.querySelectorAll(".ioc")].map(b => b.dataset.ioc).join("\n");
+    if (!text) { showToast("No indicators to copy"); return; }
+    window.copyText(text);
+  };
+
+  window.copyText = text => {
+    if (!text) return;
+    const done = () => showToast("Copied to clipboard");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => showToast("Copy failed"));
+    } else {
+      showToast("Copy not available");
+    }
+  };
+
   /* ─── Mode 2: Interactive Draggable Force-Directed Graph ─── */
   function renderGraphSubTab(tab, pane) {
     const typeOpacity = {
@@ -1505,7 +1866,7 @@
       }
       hydrateTab(tab, data.results, data.graph, "Saved");
       tab.progress = 100;
-      tab.subTab = "dossier";
+      tab.subTab = "triage";
       if (!replaceCurrent) {
         switchModule("workbench");
         showToast(`Loaded saved dossier for ${tab.target}`, "var(--sev-safe)");
@@ -1611,6 +1972,49 @@
 
   /* ─── Inline Report Brief Modal ─── */
   let lastPreviewMd = "";
+
+  /* ─── Analyst appendix for the exported brief ─── */
+  function analystBriefMarkdown(tab, rec) {
+    const st = CASE_STATUS[rec.status] || CASE_STATUS.new;
+    const findings = tab.findings || [];
+    const counts = { open: 0, ack: 0, follow: 0, fp: 0 };
+    findings.forEach((f, i) => { counts[dispositionOf(rec, f, i)]++; });
+
+    const lines = [];
+    lines.push("");
+    lines.push("## Analyst case file");
+    lines.push("");
+    lines.push(`- **Case status:** ${st.label}`);
+    lines.push(`- **Triage:** ${counts.open} open, ${counts.ack} acknowledged, ${counts.follow} follow-up, ${counts.fp} false positive`);
+    if (rec.notes.length) {
+      lines.push("");
+      lines.push("### Analyst notes");
+      lines.push("");
+      rec.notes.forEach(n => lines.push(`- ${fmtTs(n.ts)} — ${String(n.text).replace(/\n/g, " ")}`));
+    }
+    const triaged = findings
+      .map((f, i) => ({ f, disp: dispositionOf(rec, f, i) }))
+      .filter(x => x.disp !== "open");
+    if (triaged.length) {
+      lines.push("");
+      lines.push("### Dispositions");
+      lines.push("");
+      lines.push("| Finding | Severity | Disposition |");
+      lines.push("|---|---|---|");
+      triaged.forEach(({ f, disp }) => {
+        const label = (DISPOSITIONS.find(([k]) => k === disp) || ["", disp])[1];
+        lines.push(`| ${f.title} | ${f.sev} | ${label} |`);
+      });
+    }
+    if (rec.audit.length) {
+      lines.push("");
+      lines.push("### Activity log (most recent first)");
+      lines.push("");
+      rec.audit.slice(0, 20).forEach(a => lines.push(`- ${fmtTs(a.ts)} — ${a.text}`));
+    }
+    return lines.join("\n");
+  }
+
   window.openReportPreview = async function () {
     const tab = getActiveTab();
     document.getElementById("reportModal").classList.add("open");
@@ -1628,6 +2032,10 @@
         body: JSON.stringify(tab.raw)
       }).then(r => r.json());
       lastPreviewMd = d.markdown || d.error || "Unable to generate brief.";
+      const { rec } = caseFor(tab.target);
+      if (rec.notes.length || rec.audit.length || Object.keys(rec.dispositions).length) {
+        lastPreviewMd += analystBriefMarkdown(tab, rec);
+      }
       bodyEl.textContent = lastPreviewMd;
     } catch {
       bodyEl.textContent = "Failed to load executive brief.";
@@ -1852,11 +2260,17 @@
       el.innerHTML = `<div style="padding:4px 8px;font-size:11px;color:var(--muted-fg);">No saved targets yet</div>`;
       return;
     }
-    el.innerHTML = STATE.historyRows.slice(0, 5).map(h => `
-      <button class="recent-side-btn" onclick="openSavedScan(${Number(h.id)})">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(h.target)}</span>
-        <span style="color:var(--accent-text);">${h.risk_score ?? 0}</span>
-      </button>`).join("");
+    const cases = loadCases();
+    el.innerHTML = STATE.historyRows.slice(0, 6).map(h => {
+      const rec = cases[caseKeyFor(h.target)] || { status: "new" };
+      const cls = (CASE_STATUS[rec.status] || CASE_STATUS.new).cls;
+      return `
+      <button class="recent-side-btn" onclick="openSavedScan(${Number(h.id)})" title="${escHtml((CASE_STATUS[rec.status] || CASE_STATUS.new).label)}">
+        <span class="case-dot ${cls}"></span>
+        <span class="case-row-name">${escHtml(h.target)}</span>
+        <span class="case-row-risk mono">${h.risk_score ?? 0}</span>
+      </button>`;
+    }).join("");
   }
 
   async function loadHistory() {
@@ -1865,7 +2279,7 @@
       const b = document.getElementById("badgeHistory");
       if (b) b.textContent = String(STATE.historyRows.length);
       renderSidebarRecents();
-      if (STATE.activeModule === "workbench" && getActiveTab().subTab === "history") renderWorkbench();
+      if (STATE.activeModule === "workbench" && ["history", "raw"].includes(getActiveTab().subTab)) renderWorkbench();
     } catch {}
   }
 

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="/static/css/console.css?v=10">
+  <link rel="stylesheet" href="/static/css/console.css?v=11">
 </head>
 <body>
 <div class="mobile-backdrop" id="mobileBackdrop" onclick="closeMobileDrawer()"></div>
@@ -36,7 +36,7 @@
       <div class="nav-item active" data-module="workbench" onclick="switchModule('workbench')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <span class="hide-collapsed">Host Dossier</span>
+          <span class="hide-collapsed">Case File</span>
         </div>
         <span class="nav-badge hide-collapsed" id="badgeWorkbench">1</span>
       </div>
@@ -63,7 +63,7 @@
         </div>
       </div>
 
-      <div class="nav-section-label hide-collapsed">Recent Targets</div>
+      <div class="nav-section-label hide-collapsed">Case Queue</div>
       <div class="recent-sidebar-list hide-collapsed" id="sidebarRecentTargets"></div>
     </nav>
 
@@ -85,7 +85,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div class="breadcrumb" id="breadcrumb">
-          <span>Investigations</span><span class="sep">/</span><span class="current">Host Dossier</span>
+          <span>Investigations</span><span class="sep">/</span><span class="current">Case File</span>
         </div>
       </div>
       <div class="header-right">
@@ -212,23 +212,34 @@
           <!-- 3 Streamlined Investigation Modes -->
           <div class="mode-bar">
             <div class="mode-tabs">
-              <button class="mode-btn active" data-sub="dossier" onclick="switchSubTab('dossier')">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="14" y2="13"/></svg>
-                Host &amp; Entity Dossier
+              <button class="mode-btn active" data-sub="triage" onclick="switchSubTab('triage')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/></svg>
+                Triage
                 <span class="sub-cnt" id="cntFindings">0</span>
+              </button>
+              <button class="mode-btn" data-sub="surface" onclick="switchSubTab('surface')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
+                Surface
+                <span class="sub-cnt" id="cntSurface">0</span>
               </button>
               <button class="mode-btn" data-sub="graph" onclick="switchSubTab('graph')">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-                Interactive Graph
+                Graph
                 <span class="sub-cnt" id="cntGraph">0</span>
               </button>
-              <button class="mode-btn" data-sub="history" onclick="switchSubTab('history')">
+              <button class="mode-btn" data-sub="timeline" onclick="switchSubTab('timeline')">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                Compare &amp; JSON
+                Timeline
+                <span class="sub-cnt" id="cntTimeline">0</span>
+              </button>
+              <button class="mode-btn" data-sub="raw" onclick="switchSubTab('raw')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                Raw
                 <span class="sub-cnt" id="cntHistory">0</span>
               </button>
             </div>
             <div class="export-group" id="dossierExports">
+              <button class="btn btn-outline btn-xs" id="notebookBtn" onclick="toggleNotebook()">Notebook</button>
               <button class="btn btn-outline btn-xs" onclick="openReportPreview()">Brief</button>
               <button class="btn btn-outline btn-xs" onclick="exportActiveTab('json')">JSON</button>
               <button class="btn btn-outline btn-xs" onclick="exportActiveTab('md')">MD</button>
@@ -238,7 +249,10 @@
             </div>
           </div>
 
-          <div id="wbSubContent"></div>
+          <div class="case-body" id="caseBody">
+            <div id="wbSubContent"></div>
+            <aside class="notebook" id="notebookRail"></aside>
+          </div>
         </div>
       </section>
 
@@ -278,6 +292,6 @@
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=10"></script>
+<script src="/static/js/console.js?v=11"></script>
 </body>
 </html>
