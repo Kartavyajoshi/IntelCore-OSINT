@@ -31,7 +31,7 @@ def scan_ct_logs_compact(target):
         # 1. FETCH
         url = f"https://crt.sh/?q=%.{target}&output=json"
         headers = {'User-Agent': 'Mozilla/5.0 (OSINT Tool)'}
-        r = requests.get(url, headers=headers, timeout=40, verify=False)
+        r = requests.get(url, headers=headers, timeout=40, verify=True)
         
         if r.status_code != 200: return {'status': 'error', 'message': f'HTTP {r.status_code}'}
         try: data = r.json()

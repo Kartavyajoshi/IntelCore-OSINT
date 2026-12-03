@@ -35,7 +35,7 @@
 #     """
 #     try:
 #         url = f"https://{target}{path}"
-#         response = requests.get(url, timeout=timeout, verify=False, allow_redirects=False)
+#         response = requests.get(url, timeout=timeout, verify=True, allow_redirects=False)
         
 #         # Extract title if HTML
 #         title = ''
@@ -83,7 +83,7 @@
 #         # Check robots.txt
 #         try:
 #             url = f"https://{target}/robots.txt"
-#             r = requests.get(url, timeout=5, verify=False)
+#             r = requests.get(url, timeout=5, verify=True)
 #             if r.status_code == 200:
 #                 for line in r.text.split('\n'):
 #                     if "Disallow:" in line:
@@ -98,7 +98,7 @@
 #         # Check sitemap.xml
 #         try:
 #             url = f"https://{target}/sitemap.xml"
-#             r = requests.get(url, timeout=5, verify=False)
+#             r = requests.get(url, timeout=5, verify=True)
 #             if r.status_code == 200:
 #                 urls = re.findall(r'<loc>(.*?)</loc>', r.text)
 #                 for u in urls:
@@ -204,7 +204,7 @@
 #             "critical_findings": [d for d in all_found if d.get('risk') == 'CRITICAL']
 #         })
         
-#         print(f"    [✓] Found {count} directories on {target}")
+#         print(f"    [-] Found {count} directories on {target}")
 
 #     return {
 #         "status": "success",
@@ -273,7 +273,7 @@ def check_directory_fast(target, path, timeout=2):
         response = requests.get(
             url, 
             timeout=timeout, 
-            verify=False, 
+            verify=True, 
             allow_redirects=False,
             headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
             stream=True
@@ -331,7 +331,7 @@ def get_common_headers(target):
         response = requests.head(
             f"https://{target}", 
             timeout=3, 
-            verify=False,
+            verify=True,
             headers={'User-Agent': 'Mozilla/5.0'}
         )
         server = response.headers.get('Server', '').lower()
@@ -345,7 +345,7 @@ def get_custom_dirs_from_sources(target):
     
     # Check robots.txt
     try:
-        response = requests.get(f"https://{target}/robots.txt", timeout=3, verify=False)
+        response = requests.get(f"https://{target}/robots.txt", timeout=3, verify=True)
         if response.status_code == 200:
             for line in response.text.split('\n'):
                 if 'Disallow:' in line or 'Allow:' in line:
@@ -357,7 +357,7 @@ def get_custom_dirs_from_sources(target):
     
     # Check sitemap.xml
     try:
-        response = requests.get(f"https://{target}/sitemap.xml", timeout=3, verify=False)
+        response = requests.get(f"https://{target}/sitemap.xml", timeout=3, verify=True)
         if response.status_code == 200:
             urls = re.findall(r'<loc>(.*?)</loc>', response.text)
             for url in urls:

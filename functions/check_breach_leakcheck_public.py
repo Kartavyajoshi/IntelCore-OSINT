@@ -24,7 +24,7 @@ def check_breach_leakcheck_public(emails):
     for email in unique_emails:
         try:
             params = {'check': email}
-            response = requests.get(BASE_URL, params=params, timeout=10, verify=False)
+            response = requests.get(BASE_URL, params=params, timeout=10, verify=True)
             
             if response.status_code == 200:
                 data = response.json()

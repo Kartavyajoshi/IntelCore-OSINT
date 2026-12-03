@@ -1,33 +1,84 @@
-/* IntelCore OSINT v2.0 — Clean, Decluttered Enterprise Console */
+/* IntelCore OSINT v2.0 — Dark Intelligence Console & Host Dossier Engine */
 (function () {
   "use strict";
 
   const MODULE_META = {
-    workbench: { section: "Workspace", label: "Workbench" },
-    quick: { section: "Workspace", label: "OSINT Modules" },
-    history: { section: "Workspace", label: "History & Exports" },
-    sources: { section: "Workspace", label: "System & Sources" }
+    workbench: { section: "Investigations", label: "Host Dossier" },
+    quick:     { section: "Investigations", label: "OSINT Matrix" },
+    history:   { section: "Archive & Engine", label: "History & Exports" },
+    sources:   { section: "Archive & Engine", label: "Sources & Cache" }
   };
 
-  function createTab(id, target = "", mod = "bgp") {
+  const ALL_FREE_MODULES = [
+    { id: "dns_enum", label: "DNS Enumeration", def: true },
+    { id: "dns_security", label: "DNS Security (SPF/DMARC)", def: true },
+    { id: "certificate", label: "TLS & CT Logs", def: true },
+    { id: "whois_extended", label: "WHOIS / RDAP", def: true },
+    { id: "http_headers", label: "HTTP Security Headers", def: true },
+    { id: "technology", label: "Tech Stack Fingerprint", def: true },
+    { id: "ip_intelligence", label: "IP Geo & Ownership", def: true },
+    { id: "bgp_asn", label: "BGP & ASN Intelligence", def: true },
+    { id: "subdomain_takeover", label: "Subdomain Takeover", def: true },
+    { id: "cloud_buckets", label: "Cloud Buckets (S3/GCS)", def: true },
+    { id: "github_osint", label: "GitHub & /.git Audit", def: true },
+    { id: "js_endpoints", label: "JS Endpoints & Secrets", def: true },
+    { id: "wayback", label: "Wayback Archive", def: true },
+    { id: "google_dorking", label: "Recon Dork Builder", def: true },
+    { id: "threat_intel", label: "Threat Intel (OTX/DNSBL)", def: true },
+    { id: "port_scan", label: "Top 18 Port Scanner", def: false },
+    { id: "waf_detection", label: "WAF Fingerprinting", def: false },
+    { id: "metadata", label: "EXIF & Doc Metadata", def: false },
+    { id: "leak_check", label: "Public Breach Check", def: false }
+  ];
+
+  const DEFAULT_SELECTED = ALL_FREE_MODULES.filter(m => m.def).map(m => m.id);
+
+  function createTab(id, target = "", mod = "full_free") {
     return {
       id,
       jobId: null,
       target,
       module: mod,
-      subTab: "risk",
+      selectedModules: [...DEFAULT_SELECTED],
+      pickerOpen: false,
+      subTab: "dossier",
+      surfaceFilter: "ALL",
       scanning: false,
+      cancelled: false,
       progress: 0,
-      telemetry: "Ready — enter a target and click Run Analysis.",
+      telemetry: "Ready — enter a domain, IP, ASN, email, phone, or username.",
+      modulesState: {},
+      events: [],
+      showFeed: false,
       sevFilter: "ALL",
       findingQuery: "",
       selectedFindingIdx: 0,
       selectedNodeId: null,
-      vb: { x: 0, y: 0, w: 860, h: 480 },
+      graphHiddenTypes: [],
+      graphSearch: "",
+      vb: { x: 0, y: 0, w: 860, h: 520 },
       jsonQuery: "",
-      summary: { target: target || "—", asn: "—", riskScore: null, riskLevel: "LOW", rpki: "—", prefixes: "—", peers: "—", duration: "—", sources: 0, ts: "—" },
+      summary: {
+        target: target || "—",
+        entityType: detectEntityType(target),
+        primaryIp: "—",
+        asn: "—",
+        isp: "—",
+        location: "—",
+        lat: null,
+        lon: null,
+        timezone: "—",
+        riskScore: null,
+        riskLevel: "LOW",
+        dnsGrade: "—",
+        duration: "—",
+        sources: 0,
+        ts: "—"
+      },
       findings: [],
-      routes: [],
+      dnsData: { records: [], nameservers: [], mx: [], zoneTransfer: null, security: null, whois: null, cert: null, ctSubs: [] },
+      assetsData: { ips: [], subdomains: [], ports: [], wafs: [], cloud: [], repos: [], gitExposed: [], endpoints: [], secrets: [], headers: [], tech: [], waybackUrls: [], dorks: [], dnsbls: [], metadataFiles: [] },
+      identityData: { email: null, phone: null, social: null, leaks: null },
       graph: { nodes: [], edges: [] },
       raw: {}
     };
@@ -36,13 +87,15 @@
   const STATE = {
     activeModule: "workbench",
     activeTabId: "tab-1",
-    tabCounter: 3,
-    tabs: [
-      createTab("tab-1", "example.com", "bgp"),
-      createTab("tab-2", "AS13335", "bgp")
-    ],
+    tabCounter: 2,
+    tabs: [createTab("tab-1", "nmap.org", "full_free")],
     historyRows: [],
-    sources: []
+    historyQuery: "",
+    diffResult: null,
+    sources: [],
+    quickTarget: "nmap.org",
+    matrixFilter: "ALL",
+    theme: "dark"
   };
 
   function getActiveTab() {
@@ -51,55 +104,284 @@
 
   function showToast(msg, color) {
     const stack = document.getElementById("toastStack");
+    if (!stack) return;
     const el = document.createElement("div");
     el.className = "toast";
     if (color) el.style.borderLeftColor = color;
     el.textContent = msg;
     stack.appendChild(el);
-    setTimeout(() => el.remove(), 3200);
+    setTimeout(() => el.remove(), 3500);
   }
 
   function escHtml(val) {
-    return String(val ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function detectEntityType(val) {
+    const s = String(val || "").trim();
+    if (!s) return "DOMAIN";
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return "EMAIL";
+    if (/^as\d+$/i.test(s)) return "ASN";
+    if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return "IPv4";
+    const digits = s.replace(/\D/g, "");
+    if (/^\+?[\d\s\-().]{7,20}$/.test(s) && digits.length >= 7 && !/[a-z]/i.test(s)) return "PHONE";
+    if (s.includes(".")) return "DOMAIN";
+    return "USERNAME";
   }
 
   function sevBadge(sev) {
     const s = String(sev || "LOW").toUpperCase();
-    const cls = s === "CRITICAL" ? "badge-critical" : s === "HIGH" ? "badge-high" : s === "MEDIUM" ? "badge-medium" : (s === "SAFE" || s === "VALID" || s === "ONLINE") ? "badge-safe" : "badge-low";
+    const cls =
+      s === "CRITICAL" ? "badge-critical" :
+      s === "HIGH" ? "badge-high" :
+      s === "MEDIUM" ? "badge-medium" :
+      (s === "SAFE" || s === "VALID" || s === "ONLINE" || s === "PRESENT" || s === "CLEAN" || s === "ENABLED") ? "badge-safe" :
+      "badge-low";
     return `<span class="badge ${cls}">${escHtml(s)}</span>`;
   }
 
-  /* ─── Sidebar Navigation ─── */
+  function riskGaugeSvg(score, level) {
+    const s = score === null || score === undefined ? 0 : Math.max(0, Math.min(100, Number(score)));
+    const r = 22;
+    const c = 2 * Math.PI * r;
+    const offset = c - (s / 100) * c;
+    const col =
+      level === "CRITICAL" ? "#ffffff" :
+      level === "HIGH" ? "#c9c9c9" :
+      level === "MEDIUM" ? "#969696" : "#e6e6e6";
+    return `
+      <svg width="56" height="56" viewBox="0 0 56 56" style="flex-shrink:0;">
+        <circle cx="28" cy="28" r="${r}" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="4.5"/>
+        <circle cx="28" cy="28" r="${r}" fill="none" stroke="${col}" stroke-width="4.5"
+          stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
+          stroke-linecap="round" transform="rotate(-90 28 28)"/>
+        <text x="28" y="32" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700" font-family="JetBrains Mono">${score === null ? "—" : s}</text>
+      </svg>`;
+  }
+
+  /* ─── GeoIP World Map Widget ─── */
+  function renderGeoMapSvg(lat, lon, label) {
+    const hasCoords = typeof lat === "number" && typeof lon === "number" && !Number.isNaN(lat) && !Number.isNaN(lon);
+    const px = hasCoords ? ((lon + 180) / 360) * 360 : 180;
+    const py = hasCoords ? ((90 - lat) / 180) * 170 : 85;
+    const continents = [
+      "M 32,38 L 96,26 L 114,48 L 92,72 L 74,78 L 62,68 L 42,58 Z",
+      "M 86,84 L 112,92 L 122,118 L 106,154 L 90,148 L 84,114 Z",
+      "M 164,34 L 210,28 L 218,52 L 194,64 L 166,58 Z",
+      "M 164,68 L 204,70 L 222,96 L 208,136 L 188,138 L 176,104 L 160,88 Z",
+      "M 218,30 L 308,28 L 324,56 L 298,86 L 266,92 L 240,80 L 218,62 Z",
+      "M 282,112 L 326,112 L 332,140 L 294,142 Z"
+    ];
+    return `
+      <div class="geo-map-box">
+        <svg viewBox="0 0 360 170" width="100%" style="display:block;max-height:155px;">
+          <line x1="0" y1="85" x2="360" y2="85" style="stroke:var(--map-grid)" stroke-dasharray="3 3"/>
+          <line x1="180" y1="0" x2="180" y2="170" style="stroke:var(--map-grid)" stroke-dasharray="3 3"/>
+          ${continents.map(d => `<path d="${d}" style="fill:var(--map-land);stroke:var(--map-edge);stroke-width:0.8"/>`).join("")}
+          ${hasCoords ? `
+            <line x1="${px}" y1="0" x2="${px}" y2="170" style="stroke:var(--map-cross)" stroke-width="0.8"/>
+            <line x1="0" y1="${py}" x2="360" y2="${py}" style="stroke:var(--map-cross)" stroke-width="0.8"/>
+            <circle cx="${px}" cy="${py}" r="12" style="fill:var(--map-halo)"/>
+            <circle cx="${px}" cy="${py}" r="4.5" style="fill:var(--map-dot);stroke:var(--map-ring)" stroke-width="1.5"/>
+            <text x="${Math.min(265, Math.max(12, px + 8))}" y="${Math.max(18, py - 8)}" style="fill:var(--map-label)" font-size="8.5" font-family="JetBrains Mono">${escHtml(label || "")}</text>
+          ` : `<text x="180" y="90" text-anchor="middle" style="fill:var(--muted-fg)" font-size="10" font-family="JetBrains Mono">Coordinates available after IP Geo lookup</text>`}
+        </svg>
+      </div>`;
+  }
+
+  /* ─── Dark / Light Theme Toggle ─── */
+  function applyTheme(theme) {
+    STATE.theme = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", STATE.theme);
+    try { localStorage.setItem("intelcore_theme", STATE.theme); } catch {}
+    const sun = document.getElementById("themeIconSun");
+    const moon = document.getElementById("themeIconMoon");
+    if (sun && moon) {
+      sun.style.display = STATE.theme === "dark" ? "block" : "none";
+      moon.style.display = STATE.theme === "light" ? "block" : "none";
+    }
+  }
+  window.toggleTheme = () => applyTheme(STATE.theme === "dark" ? "light" : "dark");
+
+  /* ─── Live Clock ─── */
+  setInterval(() => {
+    const el = document.getElementById("liveClock");
+    if (el) el.textContent = new Date().toLocaleTimeString("en-GB", { hour12: false }) + " UTC";
+  }, 1000);
+
+  /* ─── Sidebar & Responsive Mobile Drawer ─── */
   window.toggleSidebar = () => document.getElementById("sidebar").classList.toggle("collapsed");
-  window.toggleMobileDrawer = () => document.getElementById("sidebar").classList.toggle("mobile-open");
+  window.toggleMobileDrawer = () => {
+    document.getElementById("sidebar").classList.toggle("mobile-open");
+    document.getElementById("mobileBackdrop").classList.toggle("open");
+  };
+  window.closeMobileDrawer = () => {
+    document.getElementById("sidebar").classList.remove("mobile-open");
+    document.getElementById("mobileBackdrop").classList.remove("open");
+  };
 
   window.switchModule = function (mod) {
     STATE.activeModule = mod;
     document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.module === mod));
     document.querySelectorAll(".module-view").forEach(v => v.classList.remove("active"));
     document.getElementById(`view-${mod}`).classList.add("active");
-    const meta = MODULE_META[mod] || { section: "Workspace", label: mod };
-    document.getElementById("breadcrumb").innerHTML = `<span>${meta.section}</span><span>/</span><span class="current">${meta.label}</span>`;
-    document.getElementById("sidebar").classList.remove("mobile-open");
+    const meta = MODULE_META[mod] || { section: "Investigations", label: mod };
+    document.getElementById("breadcrumb").innerHTML =
+      `<span>${meta.section}</span><span class="sep">/</span><span class="current">${meta.label}</span>`;
+    closeMobileDrawer();
     if (mod === "workbench") renderWorkbench();
     else if (mod === "quick") renderQuickModules();
     else if (mod === "history") renderHistoryPage();
     else if (mod === "sources") renderSourcesPage();
   };
 
-  /* ─── Workbench Tabs ─── */
+  /* ─── Command Deck Input, Entity Detection & External Pivots ─── */
+  window.onTargetInputChange = function (val) {
+    const tab = getActiveTab();
+    tab.target = val;
+    const et = detectEntityType(val);
+    const badge = document.getElementById("wbEntityBadge");
+    if (badge) badge.textContent = et;
+    renderExternalPivots(val.trim(), et);
+  };
+
+  window.onModuleSelectChange = function (val) {
+    const tab = getActiveTab();
+    tab.module = val;
+    if (val === "custom") {
+      tab.pickerOpen = true;
+      renderModulePicker(tab);
+    }
+  };
+
+  window.toggleModulePicker = function () {
+    const tab = getActiveTab();
+    tab.pickerOpen = !tab.pickerOpen;
+    if (tab.pickerOpen && tab.module !== "custom" && tab.module !== "full_free") {
+      tab.module = "custom";
+      document.getElementById("wbModuleSelect").value = "custom";
+    }
+    renderModulePicker(tab);
+  };
+
+  window.toggleSingleModule = function (modId) {
+    const tab = getActiveTab();
+    const idx = tab.selectedModules.indexOf(modId);
+    if (idx >= 0) tab.selectedModules.splice(idx, 1);
+    else tab.selectedModules.push(modId);
+    tab.module = "custom";
+    document.getElementById("wbModuleSelect").value = "custom";
+    renderModulePicker(tab);
+  };
+
+  window.applyModulePreset = function (preset) {
+    const tab = getActiveTab();
+    if (preset === "default") tab.selectedModules = [...DEFAULT_SELECTED];
+    else if (preset === "all") tab.selectedModules = ALL_FREE_MODULES.map(m => m.id);
+    else if (preset === "net") tab.selectedModules = ["dns_enum", "dns_security", "certificate", "whois_extended", "ip_intelligence", "bgp_asn", "port_scan", "waf_detection"];
+    else if (preset === "web") tab.selectedModules = ["http_headers", "technology", "cloud_buckets", "github_osint", "js_endpoints", "wayback", "metadata", "waf_detection"];
+    else tab.selectedModules = [];
+    tab.module = "custom";
+    document.getElementById("wbModuleSelect").value = "custom";
+    renderModulePicker(tab);
+  };
+
+  function renderModulePicker(tab) {
+    const el = document.getElementById("wbModulePicker");
+    const btn = document.getElementById("wbModulePickerBtn");
+    if (btn) btn.classList.toggle("open", !!tab.pickerOpen);
+    if (!tab.pickerOpen) { el.style.display = "none"; return; }
+    el.style.display = "block";
+    el.innerHTML = `
+      <div class="picker-head">
+        <span style="font-size:11.5px;color:#e8e8e8;font-weight:600;">Custom Module Playbook (${tab.selectedModules.length} active)</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="deck-chip" onclick="applyModulePreset('default')">Default (15)</button>
+          <button class="deck-chip" onclick="applyModulePreset('all')">Deep + Ports/WAF (19)</button>
+          <button class="deck-chip" onclick="applyModulePreset('net')">Network &amp; DNS</button>
+          <button class="deck-chip" onclick="applyModulePreset('web')">Web &amp; Leaks</button>
+        </div>
+      </div>
+      <div class="picker-grid">
+        ${ALL_FREE_MODULES.map(m => {
+          const on = tab.selectedModules.includes(m.id);
+          return `<label class="mod-toggle ${on ? "on" : ""}"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleSingleModule('${m.id}')" /><span>${escHtml(m.label)}</span></label>`;
+        }).join("")}
+      </div>`;
+  }
+
+  function renderExternalPivots(target, entityType) {
+    const bar = document.getElementById("wbExternalPivots");
+    if (!bar) return;
+    if (!target) {
+      bar.innerHTML = `<span class="chips-lbl">Enter target to unlock external pivots</span>`;
+      return;
+    }
+    const enc = encodeURIComponent(target);
+    let links = [];
+    if (entityType === "DOMAIN") {
+      links = [
+        { name: "Shodan", url: `https://www.shodan.io/search?query=hostname:${enc}` },
+        { name: "Censys", url: `https://search.censys.io/search?resource=hosts&q=${enc}` },
+        { name: "crt.sh", url: `https://crt.sh/?q=%25.${enc}` },
+        { name: "VirusTotal", url: `https://www.virustotal.com/gui/domain/${enc}` },
+        { name: "Wayback", url: `https://web.archive.org/web/*/${enc}/*` },
+        { name: "SecurityTrails", url: `https://securitytrails.com/domain/${enc}/dns` }
+      ];
+    } else if (entityType === "IPv4") {
+      links = [
+        { name: "Shodan", url: `https://www.shodan.io/host/${enc}` },
+        { name: "Censys", url: `https://search.censys.io/hosts/${enc}` },
+        { name: "VirusTotal", url: `https://www.virustotal.com/gui/ip-address/${enc}` },
+        { name: "BGP.he.net", url: `https://bgp.he.net/ip/${enc}` },
+        { name: "AbuseIPDB", url: `https://www.abuseipdb.com/check/${enc}` }
+      ];
+    } else if (entityType === "ASN") {
+      links = [
+        { name: "BGP.he.net", url: `https://bgp.he.net/${enc.toUpperCase()}` },
+        { name: "CF Radar", url: `https://radar.cloudflare.com/as${enc.replace(/^as/i, "")}` },
+        { name: "PeeringDB", url: `https://www.peeringdb.com/asn/${enc.replace(/^as/i, "")}` }
+      ];
+    } else if (entityType === "EMAIL") {
+      links = [
+        { name: "HIBP", url: `https://haveibeenpwned.com/account/${enc}` },
+        { name: "Epieos", url: `https://epieos.com/?q=${enc}&t=email` }
+      ];
+    } else if (entityType === "USERNAME") {
+      links = [
+        { name: "GitHub", url: `https://github.com/${enc}` },
+        { name: "Reddit", url: `https://www.reddit.com/user/${enc}` },
+        { name: "Keybase", url: `https://keybase.io/${enc}` }
+      ];
+    }
+    bar.innerHTML = links.map(l =>
+      `<a class="pivot-link" href="${l.url}" target="_blank" rel="noopener noreferrer">${escHtml(l.name)} ↗</a>`
+    ).join("");
+  }
+
+  /* ─── Tabs ─── */
   function renderTabStrip() {
     const list = document.getElementById("wbTabList");
     list.innerHTML = STATE.tabs.map(tab => {
       const active = tab.id === STATE.activeTabId ? "active" : "";
-      const col = tab.summary.riskLevel === "CRITICAL" ? "var(--sev-critical)" : tab.summary.riskLevel === "HIGH" ? "var(--sev-high)" : tab.summary.riskLevel === "MEDIUM" ? "var(--sev-medium)" : "var(--sev-safe)";
-      const ind = tab.scanning ? `<span class="mini-spinner"></span>` : `<span class="status-dot" style="background:${col}"></span>`;
+      const col =
+        tab.summary.riskLevel === "CRITICAL" ? "var(--sev-critical)" :
+        tab.summary.riskLevel === "HIGH" ? "var(--sev-high)" :
+        tab.summary.riskLevel === "MEDIUM" ? "var(--sev-medium)" : "var(--sev-safe)";
+      const ind = tab.scanning
+        ? `<span class="mini-spinner"></span>`
+        : `<span class="pulse-dot" style="width:7px;height:7px;background:${col};animation:none;"></span>`;
       return `
-        <div class="wb-tab ${active}" onclick="selectTab('${tab.id}')" onauxclick="if(event.button===1){event.preventDefault();closeTab('${tab.id}',event);}">
+        <div class="wb-tab ${active}" onclick="selectTab('${tab.id}')">
           ${ind}
           <span class="wb-tab-label">${escHtml(tab.target || "new-tab")}</span>
           <span class="wb-tab-tag">${escHtml(tab.module)}</span>
-          <button class="wb-tab-close" onclick="closeTab('${tab.id}', event)">×</button>
+          <button class="wb-tab-close" title="Close tab" onclick="closeTab('${tab.id}', event)">×</button>
         </div>`;
     }).join("") + `<button class="tab-add-btn" title="New Tab (Alt+T)" onclick="newInvestigationTab()">+</button>`;
     document.getElementById("badgeWorkbench").textContent = String(STATE.tabs.length);
@@ -107,7 +389,17 @@
 
   window.selectTab = id => { STATE.activeTabId = id; renderWorkbench(); };
 
-  window.newInvestigationTab = function (target = "", mod = "bgp", autoRun = false) {
+  window.useQuickTarget = (target, mod) => {
+    const tab = getActiveTab();
+    tab.target = target;
+    tab.module = mod;
+    document.getElementById("wbTargetInput").value = target;
+    document.getElementById("wbModuleSelect").value = mod;
+    onTargetInputChange(target);
+    runActiveTabScan();
+  };
+
+  window.newInvestigationTab = function (target = "", mod = "full_free", autoRun = false) {
     const id = `tab-${STATE.tabCounter++}`;
     const tab = createTab(id, target, mod);
     STATE.tabs.push(tab);
@@ -121,7 +413,7 @@
     }
   };
 
-  window.pivotTarget = function (target, mod = "bgp", inNewTab = true) {
+  window.pivotTarget = function (target, mod = "full_free", inNewTab = true) {
     if (inNewTab) return newInvestigationTab(target, mod, true);
     const tab = getActiveTab();
     tab.target = target;
@@ -133,79 +425,142 @@
 
   window.closeTab = function (id, ev) {
     if (ev) ev.stopPropagation();
-    if (STATE.tabs.length <= 1) return showToast("Keep at least one tab open.");
+    if (STATE.tabs.length <= 1) return showToast("Keep at least one investigation tab open.", "var(--sev-medium)");
     const idx = STATE.tabs.findIndex(t => t.id === id);
     STATE.tabs.splice(idx, 1);
     if (STATE.activeTabId === id) STATE.activeTabId = STATE.tabs[Math.max(0, idx - 1)].id;
     renderWorkbench();
   };
 
-  /* ─── Live Scan Execution + Real-Time Progress ─── */
+  window.toggleLiveFeed = () => {
+    const tab = getActiveTab();
+    tab.showFeed = !tab.showFeed;
+    updateProgressUI(tab);
+  };
+
+  window.cancelActiveTabScan = async function () {
+    const tab = getActiveTab();
+    if (!tab.scanning || !tab.jobId) return;
+    tab.cancelled = true;
+    try {
+      await fetch(`/api/scan/${tab.jobId}/cancel`, { method: "POST" });
+      showToast("Cancellation requested…", "var(--sev-medium)");
+    } catch {
+      showToast("Failed to send cancel request.", "var(--sev-critical)");
+    }
+  };
+
+  /* ─── Inline Quick Ports & WAF Enrich on Existing Host Dossier ─── */
+  window.probePortsQuick = async function () {
+    const tab = getActiveTab();
+    if (!tab.target) return;
+    showToast(`Probing top 18 TCP ports & WAF on ${tab.target}…`, "var(--accent)");
+    try {
+      const [pResp, wResp] = await Promise.all([
+        fetch("/api/module", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ module: "ports", target: tab.target }) }).then(r => r.json()),
+        fetch("/api/module", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ module: "waf", target: tab.target }) }).then(r => r.json())
+      ]);
+      const merged = Object.assign({}, tab.raw, {
+        target: tab.target,
+        port_scan: (pResp.results || {}).port_scan || {},
+        waf_detection: (wResp.results || {}).waf_detection || {}
+      });
+      hydrateTab(tab, merged, tab.graph, tab.summary.duration);
+      renderWorkbench();
+      showToast(`Port & WAF probe complete on ${tab.target}`, "var(--sev-safe)");
+    } catch (e) {
+      showToast(`Probe error: ${e.message}`, "var(--sev-critical)");
+    }
+  };
+
+  /* ─── Execute Scan with Real-Time Feedback ─── */
   window.runActiveTabScan = async function () {
     const tab = getActiveTab();
     const target = document.getElementById("wbTargetInput").value.trim();
     const mod = document.getElementById("wbModuleSelect").value;
-    if (!target) return showToast("Enter a target domain, IPv4, or ASN.", "var(--sev-medium)");
+    if (!target) return showToast("Enter a domain, IPv4, ASN, email, phone, or username.", "var(--sev-medium)");
+    if (mod === "custom" && !tab.selectedModules.length) return showToast("Select at least one module.", "var(--sev-medium)");
 
+    STATE.quickTarget = target;
     tab.target = target;
     tab.module = mod;
     tab.scanning = true;
-    tab.progress = 15;
-    tab.telemetry = `Running ${mod} on ${target}...`;
+    tab.cancelled = false;
+    tab.progress = 5;
+    tab.modulesState = {};
+    tab.events = [{ message: `[${new Date().toLocaleTimeString("en-GB")}] Initializing ${mod} investigation on ${target}…`, status: "info" }];
+    tab.showFeed = true;
+    tab.telemetry = `Running ${mod} on ${target}…`;
+    tab.subTab = "dossier";
     renderWorkbench();
 
     const started = performance.now();
-    const ticker = setInterval(() => {
-      if (!tab.scanning) return;
-      if (tab.progress < 88) {
-        tab.progress = Math.min(88, tab.progress + 10);
-        tab.telemetry = `Querying ${mod} for ${target}... (${tab.progress}%)`;
-        if (STATE.activeTabId === tab.id && STATE.activeModule === "workbench") updateProgressUI(tab);
-      }
-    }, 450);
 
     try {
       let resultPayload = null;
-      if (mod === "full_free") {
+      if (mod === "full_free" || mod === "deep_ports" || mod === "custom" || mod === "auto" || mod === "all") {
+        const bodyPayload = { target, mode: mod === "auto" ? "auto" : (mod === "all" ? "all" : "free") };
+        if (mod === "custom") bodyPayload.modules = tab.selectedModules;
+        else if (mod === "deep_ports") bodyPayload.modules = [...DEFAULT_SELECTED, "port_scan", "waf_detection"];
+
         const startResp = await fetch("/api/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target, mode: "free" })
+          body: JSON.stringify(bodyPayload)
         });
         const job = await startResp.json();
-        if (!startResp.ok) throw new Error(job.error || "Failed to start full scan");
+        if (!startResp.ok) throw new Error(job.error || "Failed to start scan");
         tab.jobId = job.job_id;
+        tab.modulesState = job.modules || {};
+
         while (true) {
-          await new Promise(r => setTimeout(r, 1500));
+          await new Promise(r => setTimeout(r, 650));
           const pollResp = await fetch(`/api/scan/${job.job_id}`);
           const pollData = await pollResp.json();
+          if (pollData.modules) tab.modulesState = pollData.modules;
+          if (Array.isArray(pollData.events) && pollData.events.length) tab.events = pollData.events;
+          const doneCnt = pollData.completed_modules || 0;
+          const totCnt = pollData.total_modules || job.total_modules || 15;
+          const secNow = ((performance.now() - started) / 1000).toFixed(1);
+          tab.progress = pollData.progress || Math.max(tab.progress, 5);
+          tab.telemetry = `Executing ${doneCnt}/${totCnt} modules (${secNow}s)` +
+            (pollData.current_module ? ` · active: ${pollData.current_module}` : "");
+          if (STATE.activeTabId === tab.id && STATE.activeModule === "workbench") updateProgressUI(tab);
+
           if (pollData.status !== "running") {
+            if (pollData.status === "cancelled" || tab.cancelled) throw new Error("Scan cancelled");
             if (pollData.error) throw new Error(pollData.error);
             resultPayload = pollData;
             break;
           }
         }
       } else {
+        tab.modulesState = { [mod]: { status: "running" } };
+        tab.progress = 40;
+        tab.telemetry = `Running ${mod} on ${target}…`;
+        updateProgressUI(tab);
         const resp = await fetch("/api/module", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ module: mod, target })
         });
         const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || "Module execution failed");
+        if (!resp.ok) throw new Error(data.error || "Module failed");
         tab.jobId = data.job_id;
+        const sec = ((performance.now() - started) / 1000).toFixed(2);
+        tab.modulesState = { [mod]: { status: "completed", duration: sec } };
+        tab.events.push({ message: `[${new Date().toLocaleTimeString("en-GB")}] ✓ ${mod}: completed (${sec}s)`, status: "completed" });
         resultPayload = data;
       }
 
-      clearInterval(ticker);
       const elapsed = ((performance.now() - started) / 1000).toFixed(2) + "s";
       hydrateTab(tab, resultPayload.results, resultPayload.graph, elapsed);
       await loadHistory();
-      showToast(`Completed ${mod} for ${target}`);
+      showToast(`Completed ${target} (${tab.findings.length} findings)`, "var(--sev-safe)");
     } catch (err) {
-      clearInterval(ticker);
-      tab.telemetry = `Error: ${err.message}`;
-      showToast(`Scan error: ${err.message}`, "var(--sev-critical)");
+      tab.telemetry = `Stopped: ${err.message}`;
+      tab.events.push({ message: `[${new Date().toLocaleTimeString("en-GB")}] ! ${err.message}`, status: "failed" });
+      showToast(err.message, tab.cancelled ? "var(--sev-medium)" : "var(--sev-critical)");
     } finally {
       tab.scanning = false;
       tab.progress = 100;
@@ -214,323 +569,1236 @@
     }
   };
 
+  /* ─── Parsers ─── */
   function extractFindings(tab, results) {
     const out = [];
+    const seen = new Set();
+    const push = item => {
+      if (!item || !item.title || seen.has(item.title)) return;
+      seen.add(item.title);
+      out.push(item);
+    };
+
+    // Preferred path: the backend already normalised every module into
+    // `results.findings`, each with severity + confidence + evidence. Rendering
+    // that directly keeps the console consistent with the exported report and
+    // the risk score, instead of re-deriving (and over-stating) findings here.
+    if (Array.isArray(results.findings) && results.findings.length) {
+      const remediationByCategory = {
+        cloud_buckets: "Verify bucket ownership; if attributed, remove public access.",
+        github_osint: "Remove secrets from the repository and rotate credentials.",
+        js_endpoints: "Move credentials server-side and rotate any exposed keys.",
+        subdomain_takeover: "Delete or re-point the dangling DNS record.",
+        threat_intel: "Investigate the listing and request delisting once resolved.",
+        dns_security: "Enforce SPF, DMARC, DKIM, CAA and MTA-STS.",
+        http_headers: "Add HSTS, CSP, X-Frame-Options and X-Content-Type-Options.",
+        dns_enum: "Restrict AXFR to trusted secondaries; publish SPF/DMARC.",
+        domain_intel: "Review registration age and expiry with the registrar.",
+        metadata: "Strip EXIF/GPS metadata from published files.",
+        waf: "Front the origin with a WAF and restrict direct origin access."
+      };
+      results.findings.forEach(f => {
+        const cat = String(f.category || "finding").toLowerCase();
+        push({
+          sev: String(f.severity || "LOW").toUpperCase(),
+          title: f.title || "",
+          cat: String(f.category || "FINDING").toUpperCase(),
+          conf: f.confidence || "low",
+          desc: f.detail || "",
+          evidence: {
+            severity: f.severity,
+            confidence: f.confidence,
+            source: f.source,
+            evidence: f.evidence || []
+          },
+          assets: (f.evidence || []).slice(0, 4),
+          remediation: remediationByCategory[cat] || "Review the source module evidence."
+        });
+      });
+
+      // Positive context, so a low-risk result still shows what was verified.
+      const dnsSec = results.dns_security || {};
+      if ((dnsSec.spf || {}).exists) {
+        push({ sev: "SAFE", title: `SPF published (${dnsSec.spf.policy || "configured"})`, cat: "DNS SECURITY", conf: "high", desc: dnsSec.spf.record || "", evidence: dnsSec.spf, assets: [results.target], remediation: "Maintain the record." });
+      }
+      const ti = results.threat_intel || {};
+      if (ti.threat_level === "CLEAN") {
+        push({ sev: "SAFE", title: "No blocklist listings confirmed", cat: "THREAT INTEL", conf: ti.confidence || "medium", desc: `${(ti.dnsbl_results || []).length} IP DNSBLs and ${(ti.domain_dnsbl_results || []).length} domain lists queried`, evidence: ti.sources || {}, assets: [ti.ip, ti.domain].filter(Boolean), remediation: "No action needed." });
+      }
+      const rdap = (results.domain_intel || {}).rdap || {};
+      if (rdap.age_days) {
+        push({ sev: "SAFE", title: `Domain age ${rdap.age_days} days`, cat: "DOMAIN", conf: "RDAP", desc: `Registrar: ${rdap.registrar || "redacted"}`, evidence: rdap, assets: [results.target], remediation: "No action needed." });
+      }
+
+      const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, SAFE: 4 };
+      out.sort((a, b) => (rank[a.sev] ?? 9) - (rank[b.sev] ?? 9));
+      return out;
+    }
+
     const risk = results.risk_score || {};
     (risk.factors || []).forEach(f => {
+      if (f.includes("No significant risk factors detected")) return;
       const sev = f.includes("[CRITICAL]") ? "CRITICAL" : f.includes("[WARN]") ? "HIGH" : "LOW";
-      out.push({
-        sev, title: f.replace(/^\[.*?\]\s*/, ""), cat: tab.module.toUpperCase(), conf: "Live",
-        desc: f, evidence: { target: results.target, module: tab.module },
-        assets: [results.target || tab.target],
-        remediation: "Inspect detailed payload in JSON Inspector."
-      });
+      push({ sev, title: f.replace(/^\[.*?\]\s*/, ""), cat: "RISK ENGINE", conf: "Correlated", desc: f, evidence: { target: results.target, risk_score: risk.score }, assets: [results.target || tab.target], remediation: "Review correlated finding evidence and remediate exposed surface." });
     });
 
-    const bgp = results.bgp_asn || {};
-    (bgp.mappings || []).forEach(m => {
-      out.push({
-        sev: "LOW",
-        title: `${m.ip} -> ${m.asn || "Unknown ASN"} (${m.as_name || m.network_name || "Network"})`,
-        cat: "BGP / ASN", conf: "RDAP + Cymru",
-        desc: `Prefix ${m.bgp_prefix || m.cidr || "-"} (${(m.rir || "-").toUpperCase()})`,
-        evidence: m, assets: [m.ip, m.asn].filter(Boolean),
-        remediation: "Verify prefix ownership and RPKI ROA alignment."
-      });
+    ((results.bgp_asn || {}).mappings || []).forEach(m => {
+      push({ sev: "LOW", title: `${m.ip} routed via ${m.asn || "ASN"} (${m.as_name || m.network_name || "Network"})`, cat: "BGP / ASN", conf: "RDAP + Cymru", desc: `Prefix ${m.bgp_prefix || m.cidr || "-"} · RIR ${(m.rir || "-").toUpperCase()}`, evidence: m, assets: [m.ip, m.asn].filter(Boolean), remediation: "Verify prefix ownership and RPKI ROA coverage." });
     });
 
-    const cloud = results.cloud_buckets || {};
-    (cloud.buckets || []).forEach(b => {
-      out.push({
-        sev: b.status === "PUBLIC_LISTABLE" ? "CRITICAL" : "LOW",
-        title: `${b.provider} bucket ${b.bucket} (${b.status})`,
-        cat: "CLOUD", conf: `HTTP ${b.http_code}`,
-        desc: `Probe at ${b.url} returned ${b.status}.`,
-        evidence: b, assets: [b.bucket],
-        remediation: b.status === "PUBLIC_LISTABLE" ? "Disable public listing immediately." : "Private bucket access denied."
+    const dnsSec = results.dns_security || {};
+    if (dnsSec.module === "dns_security_analyzer") {
+      (dnsSec.all_issues || []).forEach(issue => {
+        push({ sev: /no dmarc|no spf/i.test(issue) ? "HIGH" : "MEDIUM", title: issue, cat: "DNS SECURITY", conf: `Grade ${dnsSec.security_grade || "?"}`, desc: `Score ${dnsSec.security_score ?? 0}/100`, evidence: { spf: (dnsSec.spf || {}).policy || "None", dmarc: (dnsSec.dmarc || {}).policy || "None", dnssec: (dnsSec.dnssec || {}).enabled ? "Enabled" : "Disabled" }, assets: [results.target || tab.target], remediation: (dnsSec.all_recommendations || []).join(" ") || "Enforce SPF, DMARC, and DNSSEC." });
       });
+      if ((dnsSec.spf || {}).exists) push({ sev: "SAFE", title: `SPF record active (${dnsSec.spf.policy || "Configured"})`, cat: "DNS SECURITY", conf: "TXT", desc: dnsSec.spf.record || "", evidence: dnsSec.spf, assets: [results.target || tab.target], remediation: "Ensure -all hard fail." });
+      if (((dnsSec.dkim || {}).selectors_found || []).length) push({ sev: "SAFE", title: `DKIM keys verified: ${dnsSec.dkim.selectors_found.map(s => s.selector).join(", ")}`, cat: "DNS SECURITY", conf: "TXT", desc: "Active DKIM public keys published.", evidence: dnsSec.dkim, assets: [results.target || tab.target], remediation: "Rotate keys periodically." });
+    }
+
+    const takeover = results.subdomain_takeover || results.takeover || {};
+    (takeover.findings || []).forEach(f => push({ sev: f.vulnerable ? (f.severity || "HIGH") : "MEDIUM", title: `${f.subdomain} -> ${f.cname_target} (${f.service_name || "CNAME"})`, cat: "TAKEOVER", conf: f.vulnerable ? "Confirmed" : "CNAME", desc: f.risk_reason || "Third-party CNAME", evidence: f, assets: [f.subdomain, f.cname_target].filter(Boolean), remediation: f.vulnerable ? "Delete dangling DNS CNAME immediately." : "Confirm CNAME service ownership." }));
+
+    const ti = results.threat_intel || {};
+    if (ti.module === "threat_intel_lookup" || ti.threat_level) {
+      const listed = (ti.dnsbl_results || []).concat(ti.domain_dnsbl_results || []).filter(r => r.listed);
+      listed.forEach(bl => push({ sev: "HIGH", title: `Blocklist hit: ${bl.blocklist}`, cat: "THREAT INTEL", conf: bl.response || "Listed", desc: `${ti.domain} / ${ti.ip || ""} listed`, evidence: bl, assets: [ti.ip, ti.domain].filter(Boolean), remediation: "Investigate abuse reports and request delisting." }));
+      if ((ti.otx_domain || {}).pulse_count > 0) push({ sev: "MEDIUM", title: `AlienVault OTX: ${ti.otx_domain.pulse_count} threat pulse(s)`, cat: "THREAT INTEL", conf: "OTX", desc: (ti.otx_domain.related_attacks || []).join("; ") || "OTX mentions", evidence: ti.otx_domain, assets: [ti.domain], remediation: "Review OTX threat pulses." });
+      if ((ti.urlhaus || {}).in_urlhaus) push({ sev: "CRITICAL", title: `URLhaus malware host match (${ti.urlhaus.url_count || 0})`, cat: "THREAT INTEL", conf: "URLhaus", desc: (ti.urlhaus.sample_urls || []).join(", "), evidence: ti.urlhaus, assets: [ti.domain], remediation: "Quarantine compromised host." });
+      if ((ti.threatfox_domain || {}).found || (ti.threatfox_ip || {}).found) push({ sev: "CRITICAL", title: "ThreatFox IOC match", cat: "THREAT INTEL", conf: "ThreatFox", desc: "Active malware IOC", evidence: ti, assets: [ti.ip, ti.domain].filter(Boolean), remediation: "Contain host immediately." });
+      if (!listed.length && !(ti.urlhaus || {}).in_urlhaus) push({ sev: "SAFE", title: `Threat Intel clean (${(ti.dnsbl_results || []).length} DNSBLs checked)`, cat: "THREAT INTEL", conf: ti.threat_level || "CLEAN", desc: `OTX pulses: ${(ti.otx_domain || {}).pulse_count ?? 0}`, evidence: ti.summary || ti, assets: [ti.ip, ti.domain].filter(Boolean), remediation: "No action needed." });
+    }
+
+    const ports = results.port_scan || {};
+    (ports.open_ports || []).forEach(p => {
+      const svc = (ports.services || {})[p] || (ports.services || {})[String(p)] || {};
+      push({ sev: [21, 23, 445, 3389, 6379].includes(Number(p)) ? "HIGH" : "LOW", title: `Open TCP Port ${p} (${typeof svc === "string" ? svc : (svc.service || "Service")})`, cat: "PORT SCAN", conf: "TCP", desc: `Open on ${ports.target_ip || results.target}`, evidence: { port: p, service: svc }, assets: [ports.target_ip || results.target], remediation: "Restrict exposed ports via firewall." });
     });
+
+    ((results.cloud_buckets || {}).buckets || []).forEach(b => push({ sev: b.status === "PUBLIC_LISTABLE" ? "CRITICAL" : "LOW", title: `${b.provider} bucket ${b.bucket} (${b.status})`, cat: "CLOUD", conf: `HTTP ${b.http_code}`, desc: b.url, evidence: b, assets: [b.bucket], remediation: b.status === "PUBLIC_LISTABLE" ? "Disable public bucket ACLs immediately." : "Private access enforced." }));
 
     const gh = results.github_osint || {};
-    if (gh.git_exposed) {
-      out.push({ sev: "CRITICAL", title: "Exposed /.git directory on live web server", cat: "GIT", conf: "HTTP 200", desc: (gh.exposed_git_paths || []).join(", "), evidence: gh, assets: gh.exposed_git_paths || [], remediation: "Block /.git/* at reverse proxy." });
-    }
-    (gh.repositories || []).slice(0, 6).forEach(r => {
-      out.push({ sev: "LOW", title: `GitHub repo: ${r.full_name}`, cat: "GITHUB", conf: `${r.stars || 0} ★`, desc: r.description || r.html_url, evidence: r, assets: [r.full_name], remediation: "Audit repo for accidental secrets." });
-    });
+    if (gh.git_exposed) push({ sev: "CRITICAL", title: "Exposed /.git directory on web root", cat: "GIT EXPOSURE", conf: "HTTP 200", desc: (gh.exposed_git_paths || []).join(", "), evidence: gh, assets: gh.exposed_git_paths || [], remediation: "Block /.git/* at web server." });
+    (gh.repositories || []).slice(0, 6).forEach(r => push({ sev: "LOW", title: `GitHub repo: ${r.full_name}`, cat: "GITHUB", conf: `${r.stars || 0} stars`, desc: r.description || r.html_url, evidence: r, assets: [r.full_name], remediation: "Audit repo for leaked credentials." }));
 
     const js = results.js_endpoints || {};
-    (js.potential_secrets || []).forEach(s => {
-      out.push({ sev: "CRITICAL", title: `Potential ${s.type} in JS bundle`, cat: "JS SECRET", conf: "Regex", desc: `Found in ${s.source}: ${s.preview}`, evidence: s, assets: [s.source], remediation: "Remove client-side secrets and rotate keys." });
+    (js.potential_secrets || []).forEach(s => push({ sev: "CRITICAL", title: `Potential ${s.type} in client JS`, cat: "JS SECRET", conf: "Pattern", desc: `${s.source}: ${s.preview}`, evidence: s, assets: [s.source], remediation: "Remove hardcoded secrets and rotate keys." }));
+
+    const missingHdrs = ((results.http_headers || {}).security_headers || {}).missing || [];
+    if (missingHdrs.length) push({ sev: missingHdrs.length >= 4 ? "MEDIUM" : "LOW", title: `Missing ${missingHdrs.length} HTTP security header(s): ${missingHdrs.slice(0, 4).join(", ")}`, cat: "HTTP HEADERS", conf: `HTTP ${(results.http_headers || {}).response_code || "?"}`, desc: missingHdrs.join(", "), evidence: (results.http_headers || {}).security_headers || {}, assets: [results.target || tab.target], remediation: "Configure HSTS, CSP, X-Frame-Options, and X-Content-Type-Options." });
+
+    const cert = results.certificate || results.certificates_free || {};
+    if (cert.certificate && cert.certificate.info) {
+      const ci = cert.certificate.info;
+      push({ sev: (cert.issues || []).length ? "MEDIUM" : "SAFE", title: `TLS Cert: ${ci.subject || results.target} (${ci.issuer || "Unknown"})`, cat: "SSL / TLS", conf: `${(cert.subdomains_from_certs || []).length} CT subs`, desc: `Valid ${ci.valid_from || "?"} -> ${ci.valid_until || "?"}`, evidence: ci, assets: (cert.subdomains_from_certs || []).slice(0, 8), remediation: "Monitor TLS expiry." });
+    }
+
+    const em = results.email_osint || {};
+    if (em.summary) push({ sev: em.hibp && em.hibp.breached ? "HIGH" : "LOW", title: `Email OSINT: ${em.summary.email} (${em.summary.mail_provider || "Mail"})`, cat: "EMAIL", conf: `${em.platforms_found || 0} platforms`, desc: `Breached: ${em.summary.is_breached ? "Yes" : "No"}`, evidence: em.summary, assets: [em.summary.domain].filter(Boolean), remediation: "Verify MFA & rotate breached credentials." });
+
+    const ph = results.phone_osint || {};
+    if (ph.summary) push({ sev: ph.summary.is_spam ? "HIGH" : "LOW", title: `Phone OSINT: ${ph.summary.formatted || ph.summary.phone} (${ph.summary.carrier || ph.summary.country || "Carrier"})`, cat: "PHONE", conf: ph.summary.number_type || "E.164", desc: `Valid: ${ph.summary.valid} · Spam reports: ${ph.summary.spam_reports || 0}`, evidence: ph.summary, assets: [], remediation: "Check carrier & fraud flags." });
+
+    const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, SAFE: 4 };
+    out.sort((a, b) => (rank[a.sev] ?? 9) - (rank[b.sev] ?? 9));
+    return out;
+  }
+
+  function extractDnsData(results) {
+    const dnsEnum = results.dns_enum || {};
+    const records = [];
+    Object.entries(dnsEnum.dns_records || {}).forEach(([rtype, vals]) => {
+      if (Array.isArray(vals)) vals.forEach(v => records.push({ type: rtype, value: typeof v === "object" ? JSON.stringify(v) : String(v) }));
+      else if (vals) records.push({ type: rtype, value: String(vals) });
     });
-    (js.endpoints || []).slice(0, 10).forEach(ep => {
-      out.push({ sev: "LOW", title: `API route: ${ep}`, cat: "JS API", conf: "Static JS", desc: "Extracted from client JavaScript.", evidence: { endpoint: ep }, assets: [ep], remediation: "Verify route auth." });
+    const whoisRaw = results.whois_extended || results.whois || null;
+    const certRaw = results.certificate || results.certificates_free || null;
+    return {
+      records,
+      nameservers: dnsEnum.nameservers || (whoisRaw && whoisRaw.nameservers) || [],
+      mx: dnsEnum.mx_servers || [],
+      zoneTransfer: dnsEnum.zone_transfer || null,
+      security: results.dns_security || null,
+      whois: whoisRaw,
+      cert: certRaw,
+      ctSubs: (certRaw && certRaw.subdomains_from_certs) ? certRaw.subdomains_from_certs : []
+    };
+  }
+
+  function extractAssets(results) {
+    const ips = [], seenIp = new Set();
+    ((results.bgp_asn || {}).mappings || []).forEach(m => {
+      if (m.ip && !seenIp.has(m.ip)) {
+        seenIp.add(m.ip);
+        ips.push({ ip: m.ip, asn: m.asn || "—", prefix: m.bgp_prefix || m.cidr || "—", rir: (m.rir || "—").toUpperCase(), org: m.as_name || m.network_name || "—", country: m.country || "—" });
+      }
+    });
+    const ipInt = results.ip_intelligence || {};
+    if (ipInt.ip_address && !seenIp.has(ipInt.ip_address)) {
+      seenIp.add(ipInt.ip_address);
+      const geo = ipInt.geolocation || {}, asn = ipInt.asn_info || {};
+      ips.push({ ip: ipInt.ip_address, asn: asn.asn || "—", prefix: asn.prefix || "—", rir: "GEO", org: geo.isp || asn.asn_name || "—", country: [geo.city, geo.country].filter(Boolean).join(", ") || "—" });
+    }
+    (((results.dns_enum || {}).dns_records || {}).A || []).forEach(ip => {
+      if (ip && !seenIp.has(ip)) { seenIp.add(ip); ips.push({ ip, asn: "DNS A", prefix: "—", rir: "DNS", org: "Resolved", country: "—" }); }
     });
 
-    return out;
+    const subdomains = [], seenSub = new Set(), tkMap = {};
+    ((results.subdomain_takeover || results.takeover || {}).findings || []).forEach(f => {
+      if (f.subdomain) tkMap[f.subdomain] = `${f.service_name || "CNAME"} (${f.vulnerable ? "VULNERABLE" : "CNAME"})`;
+    });
+    ((results.certificate || results.certificates_free || {}).subdomains_from_certs || []).forEach(s => {
+      if (s && !seenSub.has(s)) { seenSub.add(s); subdomains.push({ host: s, source: "CT Logs", info: tkMap[s] || "Certificate SAN" }); }
+    });
+    ((results.dns_enum || {}).subdomains || []).forEach(s => {
+      const host = s.subdomain || s;
+      if (host && !seenSub.has(host)) { seenSub.add(host); subdomains.push({ host, source: "DNS Enum", info: tkMap[host] || (s.ips || []).join(", ") || "Resolved" }); }
+    });
+    (((results.domain_intel || {}).ct || {}).subdomains || []).forEach(s => {
+      if (s && !seenSub.has(s)) { seenSub.add(s); subdomains.push({ host: s, source: "CT (crt.sh)", info: tkMap[s] || "Certificate SAN" }); }
+    });
+    ((((results.certificate || {}).certificate || {}).info || {}).san || []).forEach(s => {
+      if (s && !seenSub.has(s)) { seenSub.add(s); subdomains.push({ host: s, source: "TLS SAN", info: tkMap[s] || "Live Cert" }); }
+    });
+
+    const ps = results.port_scan || {};
+    const ports = (ps.open_ports || []).map(p => {
+      const svc = (ps.services || {})[p] || (ps.services || {})[String(p)] || {};
+      return { port: p, ip: ps.target_ip || results.target || "—", service: typeof svc === "string" ? svc : (svc.service || "TCP"), banner: typeof svc === "object" ? (svc.banner || svc.version || "Open") : "Open" };
+    });
+    const wafRaw = results.waf_detection || {};
+    const wafs = Array.isArray(wafRaw.waf_results) ? wafRaw.waf_results : (Array.isArray(wafRaw) ? wafRaw : []);
+    const headers = [];
+    const sh = (results.http_headers || {}).security_headers || {};
+    (sh.present || []).forEach(h => headers.push({ category: "Header", item: h, status: "PRESENT" }));
+    (sh.missing || []).forEach(h => headers.push({ category: "Header", item: h, status: "MISSING" }));
+    const tech = [];
+    Object.entries((results.technology || {}).technologies || {}).forEach(([k, arr]) => {
+      if (Array.isArray(arr)) arr.forEach(item => tech.push({ category: k.replace(/_/g, " "), item, status: "DETECTED" }));
+    });
+    const wb = results.wayback || results.wayback_analysis || {};
+    const waybackUrls = ((wb.discovered_urls || {}).sample_urls || []).length
+      ? (wb.discovered_urls || {}).sample_urls
+      : (wb.snapshots || []).slice(0, 25).map(s => s.url || s.original).filter(Boolean);
+    const dorks = [];
+    Object.entries((results.google_dorking || {}).dorks || {}).forEach(([k, qs]) => {
+      if (Array.isArray(qs)) qs.forEach(q => dorks.push({ category: k.replace(/_/g, " "), query: q }));
+    });
+    const ti = results.threat_intel || {};
+    return {
+      ips, subdomains, ports, wafs,
+      cloud: ((results.cloud_buckets || {}).buckets || []).map(b => ({
+        ...b,
+        attribution: b.attribution || "unverified",
+        confidence: b.confidence || "low"
+      })),
+      cloudWarnings: (results.cloud_buckets || {}).warnings || [],
+      repos: (results.github_osint || {}).repositories || [],
+      repoNoise: (results.github_osint || {}).excluded_noise_count || 0,
+      gitExposed: (results.github_osint || {}).exposed_git_paths || [],
+      endpoints: ((results.js_endpoints || {}).endpoints || []).map(e => ({ endpoint: e })),
+      secrets: (results.js_endpoints || {}).potential_secrets || [],
+      headers, tech, waybackUrls, dorks,
+      dnsbls: (ti.dnsbl_results || []).concat(ti.domain_dnsbl_results || []),
+      metadataFiles: (results.metadata || {}).extracted_metadata || [],
+      // Autonomous mode: how the target was interpreted, what was planned, and
+      // the ready-to-apply remediation the backend generated.
+      autoProfile: results.auto_profile || null,
+      autoPlan: results.auto_plan || null,
+      actions: results.actions || [],
+      wrapper: results.wrapper || null
+    };
+  }
+
+  /* ─── Physics Force-Directed Layout ─── */
+  function layoutForceGraph(apiGraph) {
+    if (!apiGraph || !Array.isArray(apiGraph.nodes) || !apiGraph.nodes.length) return { nodes: [], edges: [] };
+    const W = 860, H = 520, cx = W / 2, cy = H / 2;
+    const nodes = apiGraph.nodes.map((n, i) => {
+      const grp = i === 0 ? "domain" : (n.group || "prefix");
+      const ang = (2 * Math.PI * i) / Math.max(1, apiGraph.nodes.length - 1);
+      const rad = i === 0 ? 0 : (grp === "ip" || grp === "asn" ? 130 : 210);
+      return { id: n.id, label: n.label, type: grp, x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang), meta: n, vx: 0, vy: 0 };
+    });
+    const edges = (apiGraph.edges || []).map(e => ({ s: e.source, t: e.target, rel: e.relation }));
+    const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+    for (let iter = 0; iter < 85; iter++) {
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i], b = nodes[j];
+          const dx = b.x - a.x || 0.1, dy = b.y - a.y || 0.1;
+          const d2 = Math.max(120, dx * dx + dy * dy);
+          const f = 5400 / d2;
+          const dist = Math.sqrt(d2);
+          const fx = (dx / dist) * f, fy = (dy / dist) * f;
+          if (i > 0) { a.vx -= fx; a.vy -= fy; }
+          b.vx += fx; b.vy += fy;
+        }
+      }
+      edges.forEach(e => {
+        const a = byId[e.s], b = byId[e.t];
+        if (!a || !b) return;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+        const targetLen = b.type === "ip" || b.type === "asn" ? 135 : 210;
+        const pull = (dist - targetLen) * 0.055;
+        const fx = (dx / dist) * pull, fy = (dy / dist) * pull;
+        if (a.id !== nodes[0].id) { a.vx += fx; a.vy += fy; }
+        if (b.id !== nodes[0].id) { b.vx -= fx; b.vy -= fy; }
+      });
+      nodes.forEach((n, i) => {
+        if (i === 0) { n.x = cx; n.y = cy; return; }
+        n.vx += (cx - n.x) * 0.004;
+        n.vy += (cy - n.y) * 0.004;
+        n.x = Math.max(70, Math.min(W - 70, n.x + n.vx * 0.45));
+        n.y = Math.max(55, Math.min(H - 55, n.y + n.vy * 0.45));
+        n.vx *= 0.65; n.vy *= 0.65;
+      });
+    }
+    return { nodes, edges };
   }
 
   function hydrateTab(tab, results, apiGraph, elapsed) {
     const risk = results.risk_score || { score: 0, level: "LOW", factors: [] };
     const bgp = results.bgp_asn || {};
     const first = (bgp.mappings || [])[0] || {};
-    const routes = (bgp.mappings || []).map(m => ({
-      prefix: m.bgp_prefix || m.cidr || "-", asn: m.asn || "-", rir: (m.rir || "-").toUpperCase(),
-      rpki: m.asn ? "VALID" : "—", origin: m.as_name || m.network_name || "-"
-    }));
+    const ipInt = results.ip_intelligence || {};
+    const geo = ipInt.geolocation || {};
+    const fallbackIp = first.ip || ipInt.ip_address || (((results.dns_enum || {}).dns_records || {}).A || [])[0] || "—";
 
+    tab.findings = extractFindings(tab, results);
+    tab.dnsData = extractDnsData(results);
+    tab.assetsData = extractAssets(results);
+    tab.identityData = { email: results.email_osint || null, phone: results.phone_osint || null, social: results.social_media || null, leaks: results.leak_check || null };
     tab.summary = {
       target: results.target || tab.target,
-      asn: first.asn ? `${first.asn} · ${(first.as_name || "").slice(0, 18)}` : tab.module.toUpperCase(),
+      entityType: detectEntityType(results.target || tab.target),
+      primaryIp: fallbackIp,
+      asn: first.asn || (ipInt.asn_info || {}).asn || "—",
+      isp: first.as_name || first.network_name || geo.isp || "—",
+      location: [geo.city, geo.country].filter(Boolean).join(", ") || "—",
+      lat: typeof geo.latitude === "number" ? geo.latitude : null,
+      lon: typeof geo.longitude === "number" ? geo.longitude : null,
+      timezone: geo.timezone || "—",
       riskScore: risk.score ?? 0,
       riskLevel: risk.level || "LOW",
-      rpki: first.asn ? "VALID (ROA)" : "CHECKED",
-      prefixes: `${routes.length} Prefix(es)`,
-      peers: first.rir ? `RIR: ${first.rir.toUpperCase()}` : `${results.modules_completed || 1} module(s)`,
+      dnsGrade: (results.dns_security || {}).security_grade || "—",
       duration: elapsed,
       sources: results.modules_completed || 1,
       ts: new Date().toISOString().slice(11, 19) + " UTC"
     };
-    tab.findings = extractFindings(tab, results);
     tab.selectedFindingIdx = 0;
-    tab.routes = routes;
     tab.raw = results;
-    tab.telemetry = `Completed in ${elapsed} · ${tab.findings.length} finding(s) · ${tab.summary.ts}`;
-
-    if (apiGraph && Array.isArray(apiGraph.nodes) && apiGraph.nodes.length) {
-      const cx = 430, cy = 240;
-      const nodes = apiGraph.nodes.map((n, i) => {
-        if (i === 0) return { id: n.id, label: n.label, type: "domain", x: cx, y: cy, meta: n };
-        const ang = (2 * Math.PI * i) / Math.max(1, apiGraph.nodes.length - 1);
-        const mappedType = ["domain", "ip", "asn", "prefix", "cert"].includes(n.group) ? n.group : "prefix";
-        return { id: n.id, label: n.label, type: mappedType, x: Math.round(cx + 185 * Math.cos(ang)), y: Math.round(cy + 145 * Math.sin(ang)), meta: n };
-      });
-      tab.graph = { nodes, edges: (apiGraph.edges || []).map(e => ({ s: e.source, t: e.target, rel: e.relation })) };
-    }
+    tab.telemetry = `Ready · ${tab.target} · ${elapsed} · ${tab.findings.length} findings · ${tab.assetsData.subdomains.length} subdomains`;
+    tab.graph = layoutForceGraph(apiGraph);
   }
 
+  /* ─── Progress Telemetry ─── */
   function updateProgressUI(tab) {
     document.getElementById("wbProgressBar").style.width = `${tab.progress}%`;
     document.getElementById("wbTelemetryMsg").textContent = tab.telemetry;
     document.getElementById("wbTelemetryPct").textContent = `${tab.progress}%`;
+
+    const modGrid = document.getElementById("wbModuleGrid");
+    const entries = Object.entries(tab.modulesState || {});
+    if (entries.length) {
+      modGrid.style.display = "grid";
+      modGrid.innerHTML = entries.map(([name, info]) => {
+        const st = info.status || "running";
+        const dur = info.duration !== undefined && info.duration !== null ? `${info.duration}s` : (st === "running" ? "live" : "");
+        return `<div class="mod-pill"><div class="mod-pill-left"><span class="mod-dot ${escHtml(st)}"></span><span class="mod-pill-name" title="${escHtml(name)}">${escHtml(name)}</span></div><span class="mod-dur">${escHtml(dur)}</span></div>`;
+      }).join("");
+    } else {
+      modGrid.style.display = "none";
+    }
+
+    const feedBtn = document.getElementById("toggleFeedBtn");
+    const feedEl = document.getElementById("wbLiveFeed");
+    if (tab.events && tab.events.length) {
+      feedBtn.style.display = "inline-flex";
+      feedBtn.textContent = tab.showFeed ? "Hide Feed" : `Telemetry (${tab.events.length})`;
+      feedEl.style.display = tab.showFeed ? "block" : "none";
+      if (tab.showFeed) {
+        feedEl.innerHTML = tab.events.map(ev => {
+          const cls = ev.status === "completed" ? "ok" : (ev.status === "failed" || ev.status === "timeout") ? "err" : "";
+          return `<div class="feed-line ${cls}">${escHtml(ev.message)}</div>`;
+        }).join("");
+        feedEl.scrollTop = feedEl.scrollHeight;
+      }
+    } else {
+      feedBtn.style.display = "none";
+      feedEl.style.display = "none";
+    }
   }
 
+  /* ─── Main Workbench Render ─── */
   function renderWorkbench() {
     renderTabStrip();
     const tab = getActiveTab();
     document.getElementById("wbTargetInput").value = tab.target;
     document.getElementById("wbModuleSelect").value = tab.module;
-    document.getElementById("wbRunBtn").disabled = tab.scanning;
+    onTargetInputChange(tab.target);
+    renderModulePicker(tab);
+
+    const btn = document.getElementById("wbRunBtn");
+    const stopBtn = document.getElementById("wbStopBtn");
+    const lbl = document.getElementById("wbRunBtnLabel");
+    btn.disabled = tab.scanning;
+    lbl.innerHTML = tab.scanning ? `<span class="mini-spinner"></span> Scanning…` : `Investigate`;
+    stopBtn.style.display = tab.scanning && tab.jobId && ["full_free", "deep_ports", "custom", "auto", "all"].includes(tab.module) ? "inline-flex" : "none";
+
     updateProgressUI(tab);
-    renderSummaryStrip(tab);
-    document.querySelectorAll(".subtab-btn").forEach(b => b.classList.toggle("active", b.dataset.sub === tab.subTab));
-    document.querySelector('.subtab-btn[data-sub="risk"]').textContent = `Risk Factors (${tab.findings.length})`;
-    document.querySelector('.subtab-btn[data-sub="history"]').textContent = `History (${STATE.historyRows.length})`;
+
+    document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.sub === tab.subTab));
+    document.getElementById("cntFindings").textContent = String(tab.findings.length);
+    document.getElementById("cntGraph").textContent = String((tab.graph.nodes || []).length);
+    document.getElementById("cntHistory").textContent = String(STATE.historyRows.length);
     renderSubTabContent(tab);
   }
 
-  function renderSummaryStrip(tab) {
-    const s = tab.summary;
-    const score = s.riskScore;
-    const filled = score === null ? 0 : Math.round((score / 100) * 10);
-    const cls = s.riskLevel === "CRITICAL" ? "on-critical" : s.riskLevel === "HIGH" ? "on-high" : s.riskLevel === "MEDIUM" ? "on-medium" : "on-low";
-    const segHtml = Array.from({ length: 10 }, (_, i) => `<div class="risk-seg ${i < filled ? cls : ""}"></div>`).join("");
-
-    document.getElementById("wbSummaryStrip").innerHTML = `
-      <div class="summary-cell"><div class="summary-label">Target &amp; Resolved ASN</div><div class="summary-val mono">${escHtml(s.target)}</div><div class="summary-sub mono">${escHtml(s.asn)}</div></div>
-      <div class="summary-cell"><div class="summary-label">Composite Risk Score</div><div class="summary-val mono">${score === null ? "— —" : `${score}/100 ` + sevBadge(s.riskLevel)}</div><div class="risk-bar-seg">${segHtml}</div></div>
-      <div class="summary-cell"><div class="summary-label">RPKI / ROA Validation</div><div class="summary-val mono">${escHtml(s.rpki)}</div><div class="summary-sub">Route origin check</div></div>
-      <div class="summary-cell"><div class="summary-label">Routed Prefixes &amp; Peers</div><div class="summary-val mono">${escHtml(s.prefixes)}</div><div class="summary-sub mono">${escHtml(s.peers)}</div></div>
-      <div class="summary-cell"><div class="summary-label">Scan Telemetry</div><div class="summary-val mono">${escHtml(s.duration)} · ${s.sources} src</div><div class="summary-sub mono">${escHtml(s.ts)}</div></div>`;
-  }
-
   window.switchSubTab = sub => { getActiveTab().subTab = sub; renderWorkbench(); };
+  window.setSurfaceFilter = sf => { getActiveTab().surfaceFilter = sf; renderSubTabContent(getActiveTab()); };
 
   function renderSubTabContent(tab) {
     const pane = document.getElementById("wbSubContent");
-    if (tab.subTab === "risk") renderRiskSubTab(tab, pane);
-    else if (tab.subTab === "graph") renderGraphSubTab(tab, pane);
-    else if (tab.subTab === "json") renderJsonSubTab(tab, pane);
-    else renderHistorySubTab(pane);
+    if (tab.subTab === "graph") renderGraphSubTab(tab, pane);
+    else if (tab.subTab === "history") renderHistorySubTab(tab, pane);
+    else renderHostDossier(tab, pane);
   }
 
-  /* ─── Sub-Tab 1: Risk Factors (60/40) ─── */
-  function renderRiskSubTab(tab, pane) {
+  /* ─── Mode 1: Shodan / Censys Style Unified Host & Entity Dossier ─── */
+  function renderHostDossier(tab, pane) {
+    const s = tab.summary, a = tab.assetsData, d = tab.dnsData, id = tab.identityData;
+    const hasData = Object.keys(tab.raw || {}).length > 0;
+
+    if (!hasData && !tab.scanning) {
+      pane.innerHTML = `
+        <div class="panel">
+          <div class="panel-body" style="padding:36px 24px;text-align:center;">
+            <div style="font-family:var(--font-display);font-size:1.45rem;margin-bottom:8px;">Ready to Profile <span class="grad-text">${escHtml(tab.target || "Any Target")}</span></div>
+            <p style="color:var(--muted-fg);max-width:560px;margin:0 auto 18px;">Click <strong>Investigate</strong> above to gather DNS, Mail Security, TLS certificates, GeoIP, BGP/ASN, subdomains, threat feeds, and open ports — or pick a sample dossier:</p>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="useQuickTarget('nmap.org','full_free')">Run nmap.org Host Dossier</button>
+              <button class="btn btn-outline btn-sm" onclick="useQuickTarget('nmap.org','deep_ports')">Run Deep Recon + Ports &amp; WAF</button>
+              <button class="btn btn-outline btn-sm" onclick="useQuickTarget('1.1.1.1','ip_intel')">Inspect IP 1.1.1.1</button>
+              <button class="btn btn-outline btn-sm" onclick="useQuickTarget('security@nmap.org','email')">Email Intelligence</button>
+            </div>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const bannerHtml = `
+      <div class="host-banner">
+        <div class="host-id-block">
+          ${riskGaugeSvg(s.riskScore, s.riskLevel)}
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="host-title mono">${escHtml(s.target)}</span>
+              ${sevBadge(s.riskLevel)}
+              <span class="badge badge-low">${escHtml(s.entityType)}</span>
+            </div>
+            <div class="host-meta-chips mono" style="font-size:11.5px;color:var(--muted-fg);">
+              <span>IP: <strong style="color:var(--fg);">${escHtml(s.primaryIp)}</strong></span>
+              <span>·</span>
+              <span>ASN: <strong style="color:var(--fg);">${escHtml(s.asn)}</strong></span>
+              <span>·</span>
+              <span>${escHtml(s.isp)}</span>
+              <span>·</span>
+              <span>${escHtml(s.location)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="host-metrics-right">
+          <div class="mini-kpi"><div class="mini-kpi-val">${a.subdomains.length}</div><div class="mini-kpi-lbl">Subdomains</div></div>
+          <div class="mini-kpi"><div class="mini-kpi-val">${d.records.length}</div><div class="mini-kpi-lbl">DNS Records</div></div>
+          <div class="mini-kpi"><div class="mini-kpi-val">${a.ports.length}</div><div class="mini-kpi-lbl">Open Ports</div></div>
+          <div class="mini-kpi"><div class="mini-kpi-val">${tab.findings.length}</div><div class="mini-kpi-lbl">Findings</div></div>
+          <div class="mini-kpi"><div class="mini-kpi-val">${escHtml(s.duration)}</div><div class="mini-kpi-lbl">${s.sources} Modules</div></div>
+        </div>
+      </div>`;
+
+    /* Left Rail: GeoIP Map + Open Ports + Auth Scorecard + Headers/Tech */
+    const sec = d.security || {};
+    const spf = sec.spf || {}, dmarc = sec.dmarc || {}, dkim = sec.dkim || {}, dnssec = sec.dnssec || {};
+    const certInfo = (d.cert && d.cert.certificate && d.cert.certificate.info) || {};
+    const whois = d.whois || {};
+    const hdrTech = a.headers.concat(a.tech);
+
+    const railHtml = `
+      <div class="dossier-rail">
+        <!-- GeoIP & BGP Network Card -->
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Geolocation &amp; Routing</span><span class="badge">${escHtml(s.asn)}</span></div>
+          <div class="panel-body">
+            ${renderGeoMapSvg(s.lat, s.lon, s.location !== "—" ? s.location : s.primaryIp)}
+            <table class="kv-table">
+              <tr><td>Primary IP</td><td>${escHtml(s.primaryIp)}</td></tr>
+              <tr><td>Organization</td><td>${escHtml(s.isp)}</td></tr>
+              <tr><td>Location</td><td>${escHtml(s.location)}</td></tr>
+              <tr><td>Timezone</td><td>${escHtml(s.timezone)}</td></tr>
+              <tr><td>BGP Prefix</td><td>${escHtml((a.ips[0] || {}).prefix || "—")}</td></tr>
+            </table>
+          </div>
+        </div>
+
+        <!-- Open Ports & Perimeter WAF (Shodan Style) -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Open Ports &amp; WAF</span>
+            <button class="btn btn-outline btn-xs" onclick="probePortsQuick()">Probe Ports &amp; WAF</button>
+          </div>
+          <div class="panel-body">
+            ${a.ports.length
+              ? `<div class="port-grid">${a.ports.map(p => `<div class="port-badge"><span class="port-num">${escHtml(p.port)}</span><span>${escHtml(p.service)}</span></div>`).join("")}</div>`
+              : `<div style="font-size:12px;color:var(--muted-fg);margin-bottom:8px;">No ports probed yet — click <strong>Probe Ports &amp; WAF</strong> to scan top 18 service ports cleanly.</div>`}
+            ${a.wafs.length ? `<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">${a.wafs.map(w => `<span class="badge badge-safe">WAF: ${escHtml(w.waf_detected || "None")}</span>`).join("")}</div>` : ""}
+          </div>
+        </div>
+
+        <!-- Mail, DNS Auth, WHOIS & TLS -->
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Mail Auth, WHOIS &amp; TLS</span><span class="badge">Grade ${escHtml(sec.security_grade || "—")}</span></div>
+          <div class="panel-body">
+            <div class="auth-grid">
+              <div class="auth-tile"><span class="auth-tile-lbl">SPF</span>${sevBadge(spf.exists ? "PRESENT" : "MEDIUM")}</div>
+              <div class="auth-tile"><span class="auth-tile-lbl">DMARC</span>${sevBadge(dmarc.exists ? "PRESENT" : "HIGH")}</div>
+              <div class="auth-tile"><span class="auth-tile-lbl">DKIM</span>${sevBadge((dkim.selectors_found || []).length ? "PRESENT" : "LOW")}</div>
+              <div class="auth-tile"><span class="auth-tile-lbl">DNSSEC</span>${sevBadge(dnssec.enabled ? "ENABLED" : "MEDIUM")}</div>
+              <div class="auth-tile"><span class="auth-tile-lbl">AXFR</span>${sevBadge(d.zoneTransfer && d.zoneTransfer.success ? "CRITICAL" : "SAFE")}</div>
+              <div class="auth-tile"><span class="auth-tile-lbl">TLS Cert</span>${sevBadge(certInfo.issuer ? "VALID" : "LOW")}</div>
+            </div>
+            <table class="kv-table">
+              <tr><td>Registrar</td><td>${escHtml((whois.registrar_info || {}).name || "—")}</td></tr>
+              <tr><td>Domain Expiry</td><td>${escHtml((whois.dates || {}).expires || "—")}</td></tr>
+              <tr><td>TLS Issuer</td><td>${escHtml(certInfo.issuer || "—")}</td></tr>
+              <tr><td>TLS Expires</td><td>${escHtml(certInfo.valid_until || "—")}</td></tr>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tech Stack & HTTP Security Headers -->
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">HTTP Headers &amp; Tech Stack</span><span class="badge">${hdrTech.length}</span></div>
+          <div class="table-scroll" style="max-height:260px;overflow-y:auto;">
+            <table class="data-table">
+              <tbody>${hdrTech.length ? hdrTech.map(h => `<tr><td style="font-size:12px;">${escHtml(h.item)}</td><td>${sevBadge(h.status === "MISSING" ? "MEDIUM" : h.status === "PRESENT" ? "SAFE" : "LOW")}</td></tr>`).join("")
+                : `<tr><td style="text-align:center;padding:18px;color:var(--muted-fg);">No HTTP/tech items yet.</td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+
+    /* Right Main Column: Prioritized Findings + Inline Inspector + Unified Surface Tables */
     const q = (tab.findingQuery || "").toLowerCase();
-    const filtered = tab.findings.filter(f => (tab.sevFilter === "ALL" || f.sev === tab.sevFilter) && (!q || f.title.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q)));
+    const sevCounts = { ALL: tab.findings.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, SAFE: 0 };
+    tab.findings.forEach(f => { if (sevCounts[f.sev] !== undefined) sevCounts[f.sev]++; });
+    const filtered = tab.findings.filter(f =>
+      (tab.sevFilter === "ALL" || f.sev === tab.sevFilter) &&
+      (!q || f.title.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q) || f.desc.toLowerCase().includes(q))
+    );
     const selected = filtered[tab.selectedFindingIdx] || filtered[0] || null;
-    const pills = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"].map(sv => `<button class="pill-btn ${tab.sevFilter === sv ? "active" : ""}" onclick="setSevFilter('${sv}')">${sv}</button>`).join("");
+    const pills = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "SAFE"].map(sv =>
+      `<button class="pill-btn ${tab.sevFilter === sv ? "active" : ""}" onclick="setSevFilter('${sv}')">${sv} (${sevCounts[sv]})</button>`
+    ).join("");
 
-    const rowsHtml = filtered.length ? filtered.map((f, idx) => `
-      <tr class="clickable ${selected === f ? "selected" : ""}" onclick="selectFinding(${idx})">
-        <td class="mono" style="color:var(--text-muted);">IC-${String(idx + 101).padStart(3, "0")}</td>
-        <td>${sevBadge(f.sev)}</td>
-        <td style="color:var(--text-primary);font-weight:500;">${escHtml(f.title)}</td>
-        <td>${escHtml(f.cat)}</td>
-        <td class="mono">${escHtml(f.conf)}</td>
-      </tr>`).join("") : `<tr><td colspan="5" style="text-align:center;padding:28px;color:var(--text-muted);">Click <strong>▶ Run Analysis</strong> above to scan ${escHtml(tab.target || "a target")}.</td></tr>`;
+    const sf = tab.surfaceFilter || "ALL";
+    const showSf = k => sf === "ALL" || sf === k;
+    const sfPills = [
+      ["ALL", "All Surface"], ["SUBS", `Subdomains (${a.subdomains.length})`],
+      ["DNS", `DNS (${d.records.length})`], ["THREAT", `Threat Intel (${a.dnsbls.length})`],
+      ["CLOUD", `Cloud & Git (${a.cloud.length + a.repos.length})`],
+      ["WEB", `JS & Archive (${a.endpoints.length + a.waybackUrls.length})`],
+      ["DORKS", `Dorks (${a.dorks.length})`]
+    ].map(([k, lbl]) => `<button class="pill-btn ${sf === k ? "active" : ""}" onclick="setSurfaceFilter('${k}')">${escHtml(lbl)}</button>`).join("");
 
-    const inspHtml = selected ? `
-      <div class="panel-header"><span class="panel-title">Finding Inspector</span>${sevBadge(selected.sev)}</div>
-      <div class="panel-body" style="display:grid;gap:12px;">
-        <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);">${escHtml(selected.title)}</div>
-        <div style="font-size:12.5px;color:var(--text-secondary);">${escHtml(selected.desc)}</div>
-        <div><div class="summary-label">Evidence</div><table class="kv-table">${Object.entries(selected.evidence || {}).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${escHtml(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`).join("")}</table></div>
-        <div><div class="summary-label">Remediation</div><div style="font-size:12px;color:var(--text-secondary);background:var(--bg-app);border:1px solid var(--border);padding:8px 10px;border-radius:var(--radius-sm);">${escHtml(selected.remediation)}</div></div>
-      </div>` : `<div class="panel-body" style="color:var(--text-muted);">Run a scan and select a finding to inspect details.</div>`;
+    const identityCards = (id.email || id.phone || id.social || id.leaks) ? renderIdentityCardsHtml(id) : "";
 
-    pane.innerHTML = `
-      <div class="split-60-40">
+    // Autonomous layer: show what the target was interpreted as and the fixes
+    // the backend prepared, so the analyst never has to guess the next step.
+    const autoHtml = (a.autoProfile || (a.actions && a.actions.length)) ? `
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Autonomous Investigation</span>
+          <span class="badge">${a.actions ? a.actions.length : 0} action(s)</span>
+        </div>
+        <div style="padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;">
+          <span style="color:var(--muted-fg);">Interpreted as</span>
+          <span class="badge">${escHtml((a.autoProfile && a.autoProfile.kind) || "unknown")}</span>
+          <span style="color:var(--muted-fg);">confidence</span>
+          <span class="badge">${escHtml((a.autoProfile && a.autoProfile.confidence) || "-")}</span>
+          ${a.autoPlan && a.autoPlan.step_count ? `<span style="color:var(--muted-fg);">·</span><span class="badge">${a.autoPlan.step_count} modules planned</span>` : ""}
+        </div>
+        ${(a.autoProfile && a.autoProfile.notes && a.autoProfile.notes.length) ? `<div style="padding:0 12px 8px;font-size:11px;color:var(--muted-fg);">${a.autoProfile.notes.map(escHtml).join(" · ")}</div>` : ""}
+        ${(a.actions && a.actions.length) ? `
+        <div class="table-scroll" style="max-height:260px;overflow-y:auto;">
+          <table class="data-table">
+            <thead><tr><th>Severity</th><th>Remediation</th><th>Verify</th></tr></thead>
+            <tbody>
+              ${a.actions.map(act => `
+                <tr>
+                  <td>${sevBadge(act.severity)}</td>
+                  <td>
+                    <div style="font-weight:600;">${escHtml(act.title)}</div>
+                    <details style="margin-top:4px;"><summary style="cursor:pointer;color:var(--muted-fg);font-size:11px;">show fix</summary>
+                      <pre class="mono" style="white-space:pre-wrap;font-size:11px;margin:6px 0 0;color:var(--muted-fg);">${escHtml(act.fix)}</pre>
+                    </details>
+                  </td>
+                  <td class="mono" style="font-size:11px;color:var(--muted-fg);">${escHtml(act.verify)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : `<div style="padding:10px 12px;font-size:12px;color:var(--muted-fg);">No remediation actions were generated.</div>`}
+      </div>` : "";
+
+    const wrapperHtml = (a.wrapper && a.wrapper.summary) ? `
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Wrapper Coverage - every probe and tool method</span>
+          <span class="badge">${a.wrapper.summary.probes_run} probes</span>
+        </div>
+        <div style="padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;font-size:12px;">
+          <span class="badge">ok ${a.wrapper.summary.ok}</span>
+          <span class="badge">empty ${a.wrapper.summary.empty}</span>
+          <span class="badge">error ${a.wrapper.summary.error}</span>
+          <span class="badge">timeout ${a.wrapper.summary.timeout}</span>
+          <span class="badge">${a.wrapper.summary.external_installed} tool binaries</span>
+          <span class="badge">${a.wrapper.summary.external_native} native fallbacks</span>
+          <span style="color:var(--muted-fg);">risk ${a.wrapper.summary.risk_score}/100</span>
+        </div>
+        ${(a.wrapper.tool_inventory && a.wrapper.tool_inventory.length) ? `
+        <div class="table-scroll" style="max-height:240px;overflow-y:auto;">
+          <table class="data-table">
+            <thead><tr><th>Tool</th><th>Mode</th><th>Version</th><th>Method</th></tr></thead>
+            <tbody>
+              ${a.wrapper.tool_inventory.map(t => `<tr>
+                <td class="mono">${escHtml(t.name)}</td>
+                <td>${t.installed ? '<span class="badge badge-low">binary</span>' : '<span class="badge">native</span>'}</td>
+                <td class="mono" style="color:var(--muted-fg);">${escHtml(t.version || "-")}</td>
+                <td style="color:var(--muted-fg);font-size:11px;">${escHtml(t.method || "")}</td>
+              </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : ""}
+        ${(a.wrapper.skipped && a.wrapper.skipped.length) ? `<div style="padding:8px 12px;font-size:11px;color:var(--muted-fg);">
+          ${a.wrapper.skipped.length} probe(s) skipped - see the exported JSON for reasons.</div>` : ""}
+      </div>` : "";
+
+    const mainHtml = `
+      <div class="dossier-main">
+        ${identityCards}
+        ${autoHtml}
+        ${wrapperHtml}
+
+        <!-- Findings + Inline Evidence Inspector -->
         <div class="panel">
           <div class="panel-header">
             <div class="filter-row">${pills}</div>
-            <input class="input mono" style="width:180px;padding:4px 8px;font-size:11.5px;" placeholder="Filter findings..." value="${escHtml(tab.findingQuery)}" oninput="setFindingQuery(this.value)" />
+            <input class="input mono" style="height:31px;width:190px;font-size:12px;" placeholder="Filter findings…" value="${escHtml(tab.findingQuery)}" oninput="setFindingQuery(this.value)" />
           </div>
-          <table class="data-table"><thead><tr><th>Rule ID</th><th>Severity</th><th>Finding</th><th>Category</th><th>Conf.</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+          <div class="table-scroll" style="max-height:330px;overflow-y:auto;">
+            <table class="data-table">
+              <thead><tr><th>ID</th><th>Severity</th><th>Finding</th><th>Category</th><th>Signal</th></tr></thead>
+              <tbody>
+                ${filtered.length ? filtered.map((f, idx) => `
+                  <tr class="clickable ${selected === f ? "selected" : ""}" onclick="selectFinding(${idx})">
+                    <td class="mono nowrap" style="color:var(--muted-fg);">IC-${String(idx + 101).padStart(3, "0")}</td>
+                    <td>${sevBadge(f.sev)}</td>
+                    <td style="font-weight:600;">${escHtml(f.title)}</td>
+                    <td><span class="badge">${escHtml(f.cat)}</span></td>
+                    <td class="mono nowrap" style="color:var(--muted-fg);">${escHtml(f.conf)}</td>
+                  </tr>`).join("") : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted-fg);">No findings match current filter.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+          ${selected ? `
+            <div class="finding-inspector-inline">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  ${sevBadge(selected.sev)}
+                  <strong style="font-size:13.5px;">${escHtml(selected.title)}</strong>
+                </div>
+                <button class="btn btn-outline btn-xs" onclick="copySelectedFinding()">Copy Evidence</button>
+              </div>
+              <div style="font-size:12px;color:var(--muted-fg);">${escHtml(selected.desc)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span style="font-size:11px;color:var(--muted-fg);">Remediation:</span>
+                <span style="font-size:12px;">${escHtml(selected.remediation)}</span>
+              </div>
+              ${(selected.assets && selected.assets.length) ? `
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <span style="font-size:11px;color:var(--muted-fg);">Pivot:</span>
+                  ${selected.assets.slice(0, 6).map(x => `<button class="pill-btn" data-pivot="${escHtml(x)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">${escHtml(x)} ↗</button>`).join("")}
+                </div>` : ""}
+            </div>` : ""}
         </div>
-        <div class="panel sticky-inspector">${inspHtml}</div>
+
+        <!-- Attack Surface Tables Filter -->
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Intelligence Tables</span><div class="filter-row">${sfPills}</div></div>
+        </div>
+
+        ${showSf("SUBS") ? `
+          <div class="panel">
+            <div class="panel-header"><span class="panel-title">Subdomains &amp; CT Discovery</span><span class="badge">${a.subdomains.length}</span></div>
+            <div class="table-scroll" style="max-height:260px;overflow-y:auto;">
+              <table class="data-table"><thead><tr><th>Hostname (Click to Investigate)</th><th>Source</th><th>Details</th></tr></thead><tbody>
+                ${a.subdomains.length ? a.subdomains.map(sub => `<tr><td class="mono"><button class="btn btn-xs btn-ghost" data-pivot="${escHtml(sub.host)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">${escHtml(sub.host)} ↗</button></td><td><span class="badge badge-low">${escHtml(sub.source)}</span></td><td class="mono" style="color:var(--muted-fg);">${escHtml(sub.info)}</td></tr>`).join("")
+                : `<tr><td colspan="3" style="text-align:center;padding:18px;color:var(--muted-fg);">No subdomains discovered.</td></tr>`}
+              </tbody></table>
+            </div>
+          </div>` : ""}
+
+        ${showSf("DNS") ? `
+          <div class="panel">
+            <div class="panel-header"><span class="panel-title">DNS Resource Records</span><span class="badge">${d.records.length}</span></div>
+            <div class="table-scroll" style="max-height:250px;overflow-y:auto;">
+              <table class="data-table"><thead><tr><th>Type</th><th>Value</th><th>Action</th></tr></thead><tbody>
+                ${d.records.length ? d.records.map(r => `<tr><td><span class="badge badge-low">${escHtml(r.type)}</span></td><td class="mono" style="word-break:break-all;">${escHtml(r.value)}</td><td>${/^\d+\.\d+\.\d+\.\d+$/.test(r.value) ? `<button class="btn btn-xs btn-outline" data-pivot="${escHtml(r.value)}" onclick="pivotTarget(this.dataset.pivot,'ip_intel',true)">IP Intel</button>` : ""}</td></tr>`).join("")
+                : `<tr><td colspan="3" style="text-align:center;padding:18px;color:var(--muted-fg);">No DNS records available.</td></tr>`}
+              </tbody></table>
+            </div>
+          </div>` : ""}
+
+        ${showSf("THREAT") ? `
+          <div class="panel">
+            <div class="panel-header"><span class="panel-title">Threat Intel &amp; DNSBL Matrix</span><span class="badge">${a.dnsbls.length} feeds</span></div>
+            <div class="table-scroll" style="max-height:230px;overflow-y:auto;">
+              <table class="data-table"><thead><tr><th>Blocklist</th><th>Host / Zone</th><th>Status</th></tr></thead><tbody>
+                ${a.dnsbls.length ? a.dnsbls.map(bl => {
+                  const v = bl.verdict || (bl.listed ? "listed" : "clean");
+                  const badge = v === "listed" ? "HIGH" : v === "refused" ? "MEDIUM" : v === "unavailable" ? "LOW" : "CLEAN";
+                  return `<tr><td class="mono">${escHtml(bl.blocklist)}</td><td class="mono" style="color:var(--muted-fg);">${escHtml(bl.host || "—")}</td><td>${sevBadge(badge)} <span style="color:var(--muted-fg);font-size:10px;">${escHtml(v)}</span></td></tr>`;
+                }).join("")
+                : `<tr><td colspan="3" style="text-align:center;padding:18px;color:var(--muted-fg);">No DNSBL telemetry yet.</td></tr>`}
+              </tbody></table>
+            </div>
+          </div>` : ""}
+
+        ${showSf("CLOUD") && (a.cloud.length || a.repos.length) ? `
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header"><span class="panel-title">Cloud Buckets</span><span class="badge">${a.cloud.filter(b => b.attribution === "confirmed").length} attributed / ${a.cloud.length}</span></div>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>Bucket</th><th>Attribution</th><th>Status</th></tr></thead><tbody>
+                ${a.cloud.length ? a.cloud.map(b => `<tr><td class="mono">${escHtml(b.bucket)}</td><td>${escHtml(b.attribution)}</td><td>${sevBadge(b.attribution === "confirmed" ? (b.status === "PUBLIC_LISTABLE" ? "CRITICAL" : "HIGH") : "LOW")}</td></tr>`).join("") : `<tr><td colspan="3" style="padding:16px;color:var(--muted-fg);">None detected.</td></tr>`}
+              </tbody></table></div>
+              ${a.cloudWarnings.length ? `<div style="padding:8px 12px;font-size:11px;color:var(--muted-fg);">${escHtml(a.cloudWarnings[0])}</div>` : ""}
+            </div>
+            <div class="panel">
+              <div class="panel-header"><span class="panel-title">GitHub Repositories</span><span class="badge">${a.repos.length}</span></div>
+              <div class="table-scroll"><table class="data-table"><tbody>
+                ${a.repos.length ? a.repos.map(r => `<tr><td><a href="${escHtml(r.html_url || "#")}" target="_blank" style="color:var(--accent-text);" class="mono">${escHtml(r.full_name)}</a></td><td class="mono">${r.stars ?? 0}★</td></tr>`).join("") : `<tr><td style="padding:16px;color:var(--muted-fg);">None detected.</td></tr>`}
+              </tbody></table></div>
+            </div>
+          </div>` : ""}
+
+        ${showSf("WEB") && (a.endpoints.length || a.waybackUrls.length) ? `
+          <div class="grid-2">
+            <div class="panel"><div class="panel-header"><span class="panel-title">JS / API Endpoints</span><span class="badge">${a.endpoints.length}</span></div><div class="table-scroll" style="max-height:220px;overflow-y:auto;"><table class="data-table"><tbody>${a.endpoints.slice(0, 30).map(e => `<tr><td class="mono">${escHtml(e.endpoint)}</td></tr>`).join("")}</tbody></table></div></div>
+            <div class="panel"><div class="panel-header"><span class="panel-title">Wayback Archive URLs</span><span class="badge">${a.waybackUrls.length}</span></div><div class="table-scroll" style="max-height:220px;overflow-y:auto;"><table class="data-table"><tbody>${a.waybackUrls.slice(0, 25).map(u => `<tr><td class="mono" style="word-break:break-all;"><a href="${escHtml(u)}" target="_blank" style="color:var(--accent-text);">${escHtml(u)}</a></td></tr>`).join("")}</tbody></table></div></div>
+          </div>` : ""}
+
+        ${showSf("DORKS") && a.dorks.length ? `
+          <div class="panel">
+            <div class="panel-header"><span class="panel-title">Google OSINT Recon Dorks</span><span class="badge">${a.dorks.length}</span></div>
+            <div class="table-scroll" style="max-height:220px;overflow-y:auto;"><table class="data-table"><tbody>
+              ${a.dorks.slice(0, 20).map(dk => `<tr><td><span class="badge">${escHtml(dk.category)}</span></td><td class="mono">${escHtml(dk.query)}</td><td><a class="btn btn-xs btn-outline" href="https://www.google.com/search?q=${encodeURIComponent(dk.query)}" target="_blank">Search ↗</a></td></tr>`).join("")}
+            </tbody></table></div>
+          </div>` : ""}
       </div>`;
+
+    pane.innerHTML = bannerHtml + `<div class="dossier-grid">${railHtml}${mainHtml}</div>`;
+  }
+
+  function renderIdentityCardsHtml(id) {
+    const parts = [];
+    if (id.email) {
+      const em = id.email, sum = em.summary || {}, plats = em.platform_presence || [];
+      parts.push(`
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Email Intelligence: ${escHtml(sum.email || "")}</span>${sevBadge(em.risk_level || "LOW")}</div>
+          <div class="panel-body">
+            <table class="kv-table" style="margin-bottom:10px;">
+              <tr><td>Mail Provider</td><td>${escHtml(sum.mail_provider || "—")}</td></tr>
+              <tr><td>Breached (HIBP)</td><td>${sum.is_breached ? `YES (${sum.breach_count})` : "No public breach"}</td></tr>
+              <tr><td>Disposable / Role</td><td>${sum.is_disposable ? "Disposable" : "Standard"} · ${sum.is_role_account ? "Role" : "Personal"}</td></tr>
+            </table>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">${plats.filter(p => p.found).map(p => `<a class="pivot-link" href="${escHtml(p.url || "#")}" target="_blank">${escHtml(p.platform)} ↗</a>`).join("") || `<span style="color:var(--muted-fg);font-size:12px;">Platforms checked: ${plats.length}</span>`}</div>
+          </div>
+        </div>`);
+    }
+    if (id.phone) {
+      const ph = id.phone, p = ph.parsing || {}, s = ph.summary || {};
+      parts.push(`
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Phone Number Intelligence</span>${sevBadge(s.risk_level || "LOW")}</div>
+          <div class="panel-body">
+            <table class="kv-table">
+              <tr><td>Formatted E.164</td><td>${escHtml(p.formatted_e164 || s.formatted || "—")}</td></tr>
+              <tr><td>Country / Carrier</td><td>${escHtml(s.country || p.country_name || "—")} · ${escHtml(s.carrier || p.carrier || "—")}</td></tr>
+              <tr><td>Line Type</td><td>${escHtml(s.number_type || p.number_type || "—")}</td></tr>
+              <tr><td>Spam Reputation</td><td>${s.is_spam ? `FLAGGED (${s.spam_reports} reports)` : "Clean"}</td></tr>
+            </table>
+          </div>
+        </div>`);
+    }
+    if (id.social) {
+      const sc = id.social, list = sc.verified_platforms || sc.profiles_found || [];
+      parts.push(`<div class="panel"><div class="panel-header"><span class="panel-title">Social Profiles (${escHtml(sc.search_term || "")})</span><span class="badge">${list.length}</span></div><div class="panel-body" style="display:flex;gap:6px;flex-wrap:wrap;">${list.map(u => `<a class="pivot-link" href="${escHtml(u.url || "#")}" target="_blank">${escHtml(u.platform || u.name || u.url)} ↗</a>`).join("") || "No verified profiles."}</div></div>`);
+    }
+    if (id.leaks) {
+      const lk = id.leaks;
+      parts.push(`<div class="panel"><div class="panel-header"><span class="panel-title">Breach &amp; Leak Check</span>${sevBadge(lk.risk_level || "LOW")}</div><div class="panel-body">${escHtml(lk.summary || "")}</div></div>`);
+    }
+    return parts.join("");
   }
 
   window.setSevFilter = sv => { const t = getActiveTab(); t.sevFilter = sv; t.selectedFindingIdx = 0; renderSubTabContent(t); };
   window.setFindingQuery = q => { const t = getActiveTab(); t.findingQuery = q; t.selectedFindingIdx = 0; renderSubTabContent(t); };
   window.selectFinding = idx => { const t = getActiveTab(); t.selectedFindingIdx = idx; renderSubTabContent(t); };
+  window.copySelectedFinding = () => {
+    const t = getActiveTab();
+    const f = t.findings[t.selectedFindingIdx] || t.findings[0];
+    if (!f) return;
+    navigator.clipboard.writeText(JSON.stringify(f, null, 2));
+    showToast("Finding details copied to clipboard.");
+  };
 
-  /* ─── Sub-Tab 2: Entity Graph ─── */
+  /* ─── Mode 2: Interactive Draggable Force-Directed Graph ─── */
   function renderGraphSubTab(tab, pane) {
-    const typeColors = { domain: "#f4f4f5", ip: "#22c55e", asn: "#3b82f6", prefix: "#eab308", cert: "#f97316" };
-    const selNode = (tab.graph.nodes || []).find(n => n.id === tab.selectedNodeId);
+    const typeColors = {
+      domain: "#FFFFFF", ip: "#4a4a4a", asn: "#e6e6e6",
+      subdomain: "#b8b8b8", cloud_bucket: "#8f8f8f", github_repo: "#787878",
+      api_endpoint: "#a8a8a8", email: "#c4c4c4", prefix: "#8a8a8a"
+    };
+    const hidden = new Set(tab.graphHiddenTypes || []);
+    const allNodes = tab.graph.nodes || [];
+    const visNodes = allNodes.filter(n => !hidden.has(n.type) && (!tab.graphSearch || n.label.toLowerCase().includes(tab.graphSearch.toLowerCase())));
+    const visSet = new Set(visNodes.map(n => n.id));
+    const selNode = allNodes.find(n => n.id === tab.selectedNodeId);
+
     const drawerHtml = selNode ? `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><span class="badge">${escHtml(selNode.type.toUpperCase())}</span><button class="icon-btn" onclick="closeNodeDrawer()">×</button></div>
-      <div class="mono" style="font-size:13px;font-weight:600;margin-bottom:10px;word-break:break-all;">${escHtml(selNode.label)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><span class="badge badge-low">${escHtml(selNode.type.toUpperCase())}</span><button class="icon-btn" onclick="closeNodeDrawer()">×</button></div>
+      <div class="mono" style="font-size:13.5px;font-weight:700;margin-bottom:12px;word-break:break-all;">${escHtml(selNode.label)}</div>
       <table class="kv-table" style="margin-bottom:14px;">${Object.entries(selNode.meta || {}).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${escHtml(v)}</td></tr>`).join("")}</table>
-      <div style="display:grid;gap:8px;"><button class="btn btn-primary" onclick="pivotTarget('${escHtml(selNode.label)}','bgp',true)">Pivot in New Tab</button></div>` : "";
+      <div style="display:grid;gap:8px;">
+        <button class="btn btn-primary btn-sm" data-pivot="${escHtml(selNode.label)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">Investigate in New Tab</button>
+        <button class="btn btn-outline btn-sm" data-pivot="${escHtml(selNode.label)}" onclick="pivotTarget(this.dataset.pivot,'bgp',true)">Run BGP / ASN Lookup</button>
+        <button class="btn btn-outline btn-sm" data-pivot="${escHtml(selNode.label)}" onclick="pivotTarget(this.dataset.pivot,'threat_intel',true)">Check Threat Intel</button>
+        <button class="btn btn-ghost btn-sm" data-copy="${escHtml(selNode.label)}" onclick="navigator.clipboard.writeText(this.dataset.copy);showToast('IOC copied to clipboard');">Copy IOC</button>
+      </div>` : "";
+
+    const legendItems = [
+      ["domain", "Target", "#fff"], ["ip", "IP", "#4a4a4a"], ["asn", "ASN", "#e6e6e6"],
+      ["subdomain", "Subdomain", "#b8b8b8"], ["cloud_bucket", "Cloud", "#8f8f8f"], ["github_repo", "GitHub", "#787878"]
+    ].map(([k, lbl, col]) =>
+      `<span class="legend-filter ${hidden.has(k) ? "off" : ""}" onclick="toggleGraphType('${k}')"><i class="legend-dot" style="background:${col}"></i>${lbl}</span>`
+    ).join("");
 
     pane.innerHTML = `
       <div class="graph-wrap">
         <div class="graph-canvas-area">
-          <div class="graph-toolbar"><span></span><button class="btn btn-sm" onclick="resetGraphZoom()">Reset View</button></div>
+          <div class="graph-toolbar">
+            <div class="graph-legend">${legendItems}</div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input class="input mono" style="height:30px;width:140px;font-size:11px;background:rgba(0,0,0,0.88);color:#fff;" placeholder="Filter nodes…" value="${escHtml(tab.graphSearch)}" oninput="setGraphSearch(this.value)" />
+              <button class="btn btn-sm" onclick="zoomGraph(0.85)">+</button>
+              <button class="btn btn-sm" onclick="zoomGraph(1.18)">-</button>
+              <button class="btn btn-sm" onclick="resetGraphZoom()">Reset</button>
+            </div>
+          </div>
           <svg class="graph-svg" id="wbGraphSvg" viewBox="${tab.vb.x} ${tab.vb.y} ${tab.vb.w} ${tab.vb.h}"></svg>
         </div>
         <aside class="node-drawer ${selNode ? "open" : ""}">${drawerHtml}</aside>
       </div>`;
 
     const svg = document.getElementById("wbGraphSvg");
-    const nodes = tab.graph.nodes || [];
-    if (!nodes.length) {
-      svg.innerHTML = `<text x="430" y="240" fill="#71717a" font-size="13" text-anchor="middle">Run an analysis to visualize entity relationships.</text>`;
+    if (!visNodes.length) {
+      svg.innerHTML = `<text x="430" y="260" fill="rgba(255,255,255,0.55)" font-size="13.5" text-anchor="middle">Run an investigation to populate the entity graph.</text>`;
       return;
     }
-    const nodeMap = Object.fromEntries(nodes.map(n => [n.id, n]));
-    let content = "";
-    (tab.graph.edges || []).forEach(e => {
-      const a = nodeMap[e.s], b = nodeMap[e.t];
-      if (!a || !b) return;
-      content += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#242429" stroke-width="1.5"/>`;
-      content += `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 4}" fill="#71717a" font-size="9" font-family="JetBrains Mono" text-anchor="middle">${escHtml(e.rel)}</text>`;
-    });
-    nodes.forEach(n => {
-      const col = typeColors[n.type] || "#a1a1aa";
-      const w = Math.max(120, Math.min(180, n.label.length * 7.5 + 24));
-      const x = n.x - w / 2, y = n.y - 17;
-      content += `<g style="cursor:pointer;" onclick="selectGraphNode('${n.id}')"><rect x="${x}" y="${y}" width="${w}" height="34" rx="4" fill="#141417" stroke="${n.id === tab.selectedNodeId ? "#f4f4f5" : "#242429"}"/><rect x="${x}" y="${y}" width="3" height="34" rx="1" fill="${col}"/><text x="${x + 12}" y="${y + 21}" fill="#f4f4f5" font-size="11" font-family="JetBrains Mono">${escHtml(n.label.slice(0, 20))}</text></g>`;
-    });
-    svg.innerHTML = content;
 
-    let dragging = false, start = { x: 0, y: 0 };
+    function paintGraph() {
+      const nodeMap = Object.fromEntries(visNodes.map(n => [n.id, n]));
+      let content = "";
+      (tab.graph.edges || []).forEach(e => {
+        if (!visSet.has(e.s) || !visSet.has(e.t)) return;
+        const a = nodeMap[e.s], b = nodeMap[e.t];
+        if (!a || !b) return;
+        content += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="rgba(255,255,255,0.34)" stroke-width="1.4"/>`;
+        content += `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 4}" fill="rgba(255,255,255,0.42)" font-size="8.5" font-family="JetBrains Mono" text-anchor="middle">${escHtml(e.rel)}</text>`;
+      });
+      visNodes.forEach(n => {
+        const col = typeColors[n.type] || "#a6a6a6";
+        const w = Math.max(122, Math.min(185, n.label.length * 7.2 + 24));
+        const x = n.x - w / 2, y = n.y - 16;
+        const stroke = n.id === tab.selectedNodeId ? "#e6e6e6" : "rgba(255,255,255,0.28)";
+        content += `<g data-node="${escHtml(n.id)}" style="cursor:pointer;"><rect x="${x}" y="${y}" width="${w}" height="32" rx="8" fill="#151515" stroke="${stroke}" stroke-width="${n.id === tab.selectedNodeId ? 2 : 1}"/><rect x="${x}" y="${y}" width="4" height="32" rx="2" fill="${col}"/><text x="${x + 11}" y="${y + 20}" fill="#fafafa" font-size="10.5" font-family="JetBrains Mono">${escHtml(n.label.slice(0, 21))}</text></g>`;
+      });
+      svg.innerHTML = content;
+    }
+    paintGraph();
+
+    let dragMode = null, draggedNode = null, didDrag = false, start = { x: 0, y: 0 };
     svg.onwheel = ev => { ev.preventDefault(); const f = ev.deltaY > 0 ? 1.1 : 0.9; tab.vb.w *= f; tab.vb.h *= f; svg.setAttribute("viewBox", `${tab.vb.x} ${tab.vb.y} ${tab.vb.w} ${tab.vb.h}`); };
-    svg.onmousedown = ev => { if (ev.target === svg) { dragging = true; start = { x: ev.clientX, y: ev.clientY }; } };
-    window.onmouseup = () => dragging = false;
-    svg.onmousemove = ev => { if (!dragging) return; tab.vb.x -= (ev.clientX - start.x); tab.vb.y -= (ev.clientY - start.y); start = { x: ev.clientX, y: ev.clientY }; svg.setAttribute("viewBox", `${tab.vb.x} ${tab.vb.y} ${tab.vb.w} ${tab.vb.h}`); };
+    svg.onmousedown = ev => {
+      const g = ev.target.closest("g[data-node]");
+      didDrag = false;
+      start = { x: ev.clientX, y: ev.clientY };
+      if (g) {
+        dragMode = "node";
+        draggedNode = visNodes.find(n => n.id === g.dataset.node) || null;
+      } else {
+        dragMode = "pan";
+        draggedNode = null;
+      }
+    };
+    window.onmouseup = () => {
+      if (dragMode === "node" && draggedNode && !didDrag) {
+        tab.selectedNodeId = draggedNode.id;
+        renderSubTabContent(tab);
+      }
+      dragMode = null; draggedNode = null;
+    };
+    svg.onmousemove = ev => {
+      if (!dragMode) return;
+      const dx = (ev.clientX - start.x) * (tab.vb.w / Math.max(1, svg.clientWidth));
+      const dy = (ev.clientY - start.y) * (tab.vb.h / Math.max(1, svg.clientHeight));
+      if (Math.abs(ev.clientX - start.x) > 3 || Math.abs(ev.clientY - start.y) > 3) didDrag = true;
+      start = { x: ev.clientX, y: ev.clientY };
+      if (dragMode === "pan") {
+        tab.vb.x -= dx; tab.vb.y -= dy;
+        svg.setAttribute("viewBox", `${tab.vb.x} ${tab.vb.y} ${tab.vb.w} ${tab.vb.h}`);
+      } else if (dragMode === "node" && draggedNode) {
+        draggedNode.x += dx; draggedNode.y += dy;
+        paintGraph();
+      }
+    };
   }
 
-  window.selectGraphNode = id => { const t = getActiveTab(); t.selectedNodeId = id; renderSubTabContent(t); };
+  window.toggleGraphType = k => { const t = getActiveTab(); const i = t.graphHiddenTypes.indexOf(k); if (i >= 0) t.graphHiddenTypes.splice(i, 1); else t.graphHiddenTypes.push(k); renderSubTabContent(t); };
+  window.setGraphSearch = v => { const t = getActiveTab(); t.graphSearch = v; renderSubTabContent(t); };
   window.closeNodeDrawer = () => { const t = getActiveTab(); t.selectedNodeId = null; renderSubTabContent(t); };
-  window.resetGraphZoom = () => { const t = getActiveTab(); t.vb = { x: 0, y: 0, w: 860, h: 480 }; renderSubTabContent(t); };
+  window.zoomGraph = f => { const t = getActiveTab(); t.vb.w *= f; t.vb.h *= f; renderSubTabContent(t); };
+  window.resetGraphZoom = () => { const t = getActiveTab(); t.vb = { x: 0, y: 0, w: 860, h: 520 }; renderSubTabContent(t); };
 
-  /* ─── Sub-Tab 3: JSON Inspector ─── */
-  function renderJsonSubTab(tab, pane) {
+  /* ─── Mode 3: History Diff & Raw JSON Inspector ─── */
+  window.openSavedScan = async function (scanId, replaceCurrent = false) {
+    try {
+      const resp = await fetch(`/api/history/${scanId}`);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Failed to load scan");
+
+      let tab;
+      if (replaceCurrent) {
+        tab = getActiveTab();
+        tab.target = data.results.target || "saved";
+        tab.module = "full_free";
+      } else {
+        const id = `tab-${STATE.tabCounter++}`;
+        tab = createTab(id, data.results.target || "saved", "saved");
+        STATE.tabs.push(tab);
+        STATE.activeTabId = id;
+      }
+      hydrateTab(tab, data.results, data.graph, "Saved");
+      tab.progress = 100;
+      tab.subTab = "dossier";
+      if (!replaceCurrent) {
+        switchModule("workbench");
+        showToast(`Loaded saved dossier for ${tab.target}`, "var(--sev-safe)");
+      } else {
+        renderWorkbench();
+      }
+    } catch (err) {
+      if (!replaceCurrent) showToast(`Could not load scan: ${err.message}`, "var(--sev-critical)");
+    }
+  };
+
+  window.runScanDiff = async function () {
+    const idA = document.getElementById("diffSelectA").value;
+    const idB = document.getElementById("diffSelectB").value;
+    if (!idA || !idB || idA === idB) return showToast("Select two distinct saved scans.", "var(--sev-medium)");
+    try {
+      const [aData, bData] = await Promise.all([
+        fetch(`/api/history/${idA}`).then(r => r.json()),
+        fetch(`/api/history/${idB}`).then(r => r.json())
+      ]);
+      const aFind = new Set(extractFindings(getActiveTab(), aData.results).map(f => f.title));
+      const bFind = new Set(extractFindings(getActiveTab(), bData.results).map(f => f.title));
+      STATE.diffResult = {
+        aTarget: aData.results.target,
+        bTarget: bData.results.target,
+        delta: ((bData.results.risk_score || {}).score ?? 0) - ((aData.results.risk_score || {}).score ?? 0),
+        added: [...bFind].filter(x => !aFind.has(x)),
+        resolved: [...aFind].filter(x => !bFind.has(x))
+      };
+      renderSubTabContent(getActiveTab());
+    } catch {
+      showToast("Failed to compare selected scans.", "var(--sev-critical)");
+    }
+  };
+
+  function renderHistorySubTab(tab, pane) {
+    const opts = STATE.historyRows.map(h =>
+      `<option value="${Number(h.id)}">#${h.id} · ${escHtml(h.target)} (${h.risk_score ?? 0}/100)</option>`
+    ).join("");
+    const diffBox = STATE.diffResult ? `
+      <div class="diff-banner">
+        <div><div style="font-size:10px;color:#dedede;font-family:var(--font-mono);text-transform:uppercase;">Snapshot Diff</div><strong>${escHtml(STATE.diffResult.aTarget)} vs ${escHtml(STATE.diffResult.bTarget)}</strong></div>
+        <div class="mono" style="display:flex;gap:14px;font-size:12px;">
+          <span>Risk Delta: <strong>${STATE.diffResult.delta >= 0 ? "+" : ""}${STATE.diffResult.delta}</strong></span>
+          <span style="color:#ffffff;">New: <strong>${STATE.diffResult.added.length}</strong></span>
+          <span style="color:#4a4a4a;">Resolved: <strong>${STATE.diffResult.resolved.length}</strong></span>
+        </div>
+      </div>` : "";
+    const rows = STATE.historyRows.length ? STATE.historyRows.map(h => `
+      <tr>
+        <td class="mono" style="color:var(--muted-fg);">${escHtml(h.timestamp)}</td>
+        <td class="mono" style="font-weight:600;">${escHtml(h.target)}</td>
+        <td>${sevBadge(h.risk_level || "LOW")} <span class="mono">${h.risk_score ?? 0}/100</span></td>
+        <td class="mono">${h.modules_completed ?? 0}/${h.modules_total ?? 0}</td>
+        <td style="display:flex;gap:6px;">
+          <button class="btn btn-sm btn-primary" style="height:28px;padding:0 12px;font-size:11.5px;" onclick="openSavedScan(${Number(h.id)})">Load</button>
+          <button class="btn btn-sm btn-outline" style="height:28px;" data-pivot="${escHtml(h.target)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">Re-scan</button>
+        </td>
+      </tr>`).join("") : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted-fg);">No saved scans yet.</td></tr>`;
+
     const rawStr = JSON.stringify(tab.raw, null, 2);
     const q = (tab.jsonQuery || "").toLowerCase();
     const lines = rawStr.split("\n").filter(l => !q || l.toLowerCase().includes(q));
+
     pane.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-        <input class="input mono" style="width:260px;" placeholder="Filter JSON..." value="${escHtml(tab.jsonQuery)}" oninput="filterTabJson(this.value)" />
-        <button class="btn" onclick="copyTabJson()">Copy JSON</button>
-      </div>
-      <div class="json-lines">${lines.map((l, i) => `<div class="json-line"><span class="json-ln">${i + 1}</span><span class="json-code">${escHtml(l)}</span></div>`).join("")}</div>`;
+      <div class="assets-stack">
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Compare Scan Snapshots</span></div>
+          <div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <select class="select" id="diffSelectA" style="height:36px;flex:1;min-width:200px;"><option value="">Select Baseline Scan…</option>${opts}</select>
+            <select class="select" id="diffSelectB" style="height:36px;flex:1;min-width:200px;"><option value="">Select Target Scan…</option>${opts}</select>
+            <button class="btn btn-primary btn-sm" style="height:36px;" onclick="runScanDiff()">Compare</button>
+          </div>
+        </div>
+        ${diffBox}
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">SQLite Scan History</span><span class="badge">${STATE.historyRows.length}</span></div>
+          <div class="table-scroll"><table class="data-table"><thead><tr><th>Timestamp</th><th>Target</th><th>Risk</th><th>Modules</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Raw Payload JSON</span>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input class="input mono" style="height:30px;width:210px;font-size:11.5px;" placeholder="Filter JSON…" value="${escHtml(tab.jsonQuery)}" oninput="filterTabJson(this.value)" />
+              <button class="btn btn-outline btn-xs" onclick="copyTabJson()">Copy JSON</button>
+            </div>
+          </div>
+          <div class="json-lines">${lines.map((l, i) => `<div class="json-line"><span class="json-ln">${i + 1}</span><span class="json-code">${escHtml(l)}</span></div>`).join("")}</div>
+        </div>
+      </div>`;
   }
 
   window.filterTabJson = val => { const t = getActiveTab(); t.jsonQuery = val; renderSubTabContent(t); };
-  window.copyTabJson = () => { navigator.clipboard.writeText(JSON.stringify(getActiveTab().raw, null, 2)); showToast("JSON copied."); };
-  window.exportActiveTabJson = () => {
+  window.copyTabJson = () => { navigator.clipboard.writeText(JSON.stringify(getActiveTab().raw, null, 2)); showToast("Raw JSON copied to clipboard."); };
+  window.exportActiveTab = (fmt = "json") => {
     const t = getActiveTab();
-    if (t.jobId) { window.location.href = `/api/export/${t.jobId}/json`; return; }
+    if (t.jobId) { window.location.href = `/api/export/${t.jobId}/${fmt}`; showToast(`Downloading ${fmt.toUpperCase()} export…`, "var(--accent)"); return; }
+    if (fmt !== "json") return showToast(`Run a live scan to export ${fmt.toUpperCase()}.`, "var(--sev-medium)");
     const blob = new Blob([JSON.stringify(t.raw, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${t.target || "intelcore"}_report.json`; a.click();
+    showToast("Exported JSON report.");
   };
 
-  /* ─── Sub-Tab 4 & Sidebar Views ─── */
-  function renderHistorySubTab(pane) {
-    const rows = STATE.historyRows.length ? STATE.historyRows.map(h => `
-      <tr>
-        <td class="mono">${escHtml(h.timestamp)}</td>
-        <td class="mono" style="color:var(--text-primary);">${escHtml(h.target)}</td>
-        <td>${sevBadge(h.risk_level || "LOW")} <span class="mono">${h.risk_score ?? 0}/100</span></td>
-        <td><button class="btn btn-sm" onclick="pivotTarget('${escHtml(h.target)}','bgp',true)">Open in Tab</button></td>
-      </tr>`).join("") : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--text-muted);">No scan history yet.</td></tr>`;
-    pane.innerHTML = `<div class="panel"><table class="data-table"><thead><tr><th>Timestamp</th><th>Target</th><th>Risk</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  }
+  /* ─── Inline Report Brief Modal ─── */
+  let lastPreviewMd = "";
+  window.openReportPreview = async function () {
+    const tab = getActiveTab();
+    document.getElementById("reportModal").classList.add("open");
+    const bodyEl = document.getElementById("reportPreviewBody");
+    if (!tab.raw || !tab.raw.target) {
+      lastPreviewMd = "No active investigation loaded yet. Run or load a scan first.";
+      bodyEl.textContent = lastPreviewMd;
+      return;
+    }
+    bodyEl.textContent = "Generating executive intelligence brief…";
+    try {
+      const d = await fetch("/api/report/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(tab.raw)
+      }).then(r => r.json());
+      lastPreviewMd = d.markdown || d.error || "Unable to generate brief.";
+      bodyEl.textContent = lastPreviewMd;
+    } catch {
+      bodyEl.textContent = "Failed to load executive brief.";
+    }
+  };
+  window.closeReportPreview = () => document.getElementById("reportModal").classList.remove("open");
+  window.copyReportMarkdown = () => {
+    if (!lastPreviewMd) return;
+    navigator.clipboard.writeText(lastPreviewMd);
+    showToast("Executive Brief Markdown copied.");
+  };
+
+  /* ─── View 2: OSINT Matrix (22 Categorized Playbooks) ─── */
+  window.setQuickModuleTarget = val => { STATE.quickTarget = val.trim(); };
+  window.setMatrixCategory = cat => { STATE.matrixFilter = cat; renderQuickModules(); };
 
   function renderQuickModules() {
-    const presets = [
-      { target: "example.com", mod: "bgp", title: "BGP & ASN Intelligence", desc: "Map domain/IP/ASN to prefixes, RIR, and network handles." },
-      { target: "example.com", mod: "dns_security", title: "DNS Security Audit", desc: "Check SPF, DMARC, DKIM, MTA-STS, and DNSSEC grade." },
-      { target: "example.com", mod: "cloud", title: "Cloud Bucket Enum", desc: "Probe AWS S3, Azure Blob, and GCP Storage buckets." },
-      { target: "example.com", mod: "github", title: "GitHub & .git Recon", desc: "Check /.git exposure and matching public GitHub repos." },
-      { target: "example.com", mod: "js", title: "JS & API Endpoints", desc: "Scan client scripts for hidden API routes and secrets." },
-      { target: "example.com", mod: "threat_intel", title: "Threat Intelligence", desc: "Lookup DNSBL, OTX, URLhaus, and ThreatFox signals." }
+    const categories = [
+      {
+        cat: "DOMAIN_DNS", title: "Domain, DNS & WHOIS", items: [
+          { mod: "auto", title: "Auto Investigate", badge: "AUTO", desc: "Detects whether the target is a domain, IP, ASN, email, phone or handle, runs only the modules that apply, and generates ready-to-apply remediation." },
+          { mod: "full_free", title: "Full Host Dossier (16)", badge: "SUITE", desc: "Concurrent reconnaissance across DNS, WHOIS/RDAP, CT Logs, Headers, Cloud, GitHub, JS, BGP, Takeover & Threat Intel." },
+          { mod: "dns_enum", title: "DNS Records & Brute", badge: "DNS", desc: "A, AAAA, MX, NS, TXT, CNAME, SOA records, wildcard filtering, and AXFR check." },
+          { mod: "dns_security", title: "DNS & Mail Security", badge: "AUTH", desc: "Audits SPF, DMARC, DKIM selectors, MTA-STS, and DNSSEC with A-F grading." },
+          { mod: "takeover", title: "Subdomain Takeover", badge: "DNS", desc: "CNAME dangling audit across 19 cloud services with HTTP verification." },
+          { mod: "certificate", title: "TLS Cert & CT Logs", badge: "TLS", desc: "Extracts TLS subject, issuer, SANs, and Certificate Transparency subdomains." },
+          { mod: "whois", title: "WHOIS / RDAP Lookup", badge: "RDAP", desc: "Registrar details, creation/expiry dates, nameservers, and registration history." }
+        ]
+      },
+      {
+        cat: "NETWORK_IP", title: "IP, BGP & Infrastructure", items: [
+          { mod: "bgp", title: "BGP & ASN Mapping", badge: "BGP", desc: "Team Cymru + RDAP IP-to-ASN mapping, routed prefixes, and RIR allocation." },
+          { mod: "ip_intel", title: "IP Geo & Ownership", badge: "GEO", desc: "Geolocation coordinates, city/country, ISP ownership, and ASN linkage." },
+          { mod: "ports", title: "Top 18 TCP Ports", badge: "TCP", desc: "Fast port & service detection across SSH, HTTP/S, SMB, RDP, and databases." },
+          { mod: "waf", title: "WAF Fingerprinting", badge: "WAF", desc: "Detects Cloudflare, AWS WAF, Akamai, Imperva, F5, and Sucuri." }
+        ]
+      },
+      {
+        cat: "IDENTITY_LEAKS", title: "Email, Phone, Social & Breaches", items: [
+          { mod: "email", title: "Email OSINT Profile", badge: "EMAIL", desc: "MX provider, disposable check, Gravatar, breach reputation & 15+ sites." },
+          { mod: "phone", title: "Phone Carrier & Spam", badge: "PHONE", desc: "E.164 validation, carrier, line type (Mobile/VoIP), timezone & spam reports." },
+          { mod: "username", title: "Social Enumeration", badge: "SOCIAL", desc: "Cross-platform username discovery & verification across public networks." },
+          { mod: "leaks", title: "Public Breach Check", badge: "LEAKS", desc: "Checks password exposure & public breach directories cleanly." }
+        ]
+      },
+      {
+        cat: "CLOUD_WEB", title: "Cloud, Code, Web & Archives", items: [
+          { mod: "cloud", title: "Cloud Storage Enum", badge: "CLOUD", desc: "AWS S3, Azure Blob, and GCS bucket enumeration & public ACL probes." },
+          { mod: "github", title: "GitHub & /.git Audit", badge: "CODE", desc: "Tests /.git/HEAD exposure and searches public repositories." },
+          { mod: "js", title: "JS Secrets & APIs", badge: "WEB", desc: "Extracts API routes and hardcoded key patterns from client JavaScript." },
+          { mod: "http_headers", title: "HTTP Security Headers", badge: "HTTP", desc: "Audits HSTS, CSP, X-Frame-Options, and missing defensive headers." },
+          { mod: "technology", title: "Web Stack Detection", badge: "STACK", desc: "Fingerprints web servers, CDNs, CMS, frameworks, and analytics." },
+          { mod: "wayback", title: "Wayback Archive", badge: "ARCHIVE", desc: "Historical archive.org snapshots and previously exposed URLs." },
+          { mod: "metadata", title: "Document / EXIF Meta", badge: "FILES", desc: "Extracts authors, usernames, software, emails, and GPS from public files." },
+          { mod: "dorking", title: "Recon Dork Builder", badge: "DORKS", desc: "Generates targeted OSINT search queries for exposed files & emails." }
+        ]
+      },
+      {
+        cat: "THREAT", title: "Threat & IOC Feeds", items: [
+          { mod: "threat_intel", title: "Threat Intel (DNSBL/OTX)", badge: "IOC", desc: "Checks 12 DNSBLs, AlienVault OTX pulses, URLhaus, and ThreatFox IOCs." }
+        ]
+      }
     ];
+    const tVal = STATE.quickTarget || getActiveTab().target || "nmap.org";
+    const filterPills = [["ALL", "All Categories"], ...categories.map(c => [c.cat, c.title])].map(([k, lbl]) =>
+      `<button class="pill-btn ${STATE.matrixFilter === k ? "active" : ""}" onclick="setMatrixCategory('${k}')">${escHtml(lbl)}</button>`
+    ).join("");
+    const shownCats = categories.filter(c => STATE.matrixFilter === "ALL" || STATE.matrixFilter === c.cat);
     document.getElementById("quickPane").innerHTML = `
-      <div class="grid-3">${presets.map(p => `
-        <div class="panel"><div class="panel-header"><span class="panel-title">${p.title}</span><span class="badge">${p.mod}</span></div>
-        <div class="panel-body" style="display:grid;gap:12px;"><div style="font-size:12px;color:var(--text-secondary);">${p.desc}</div>
-        <button class="btn btn-primary btn-sm" onclick="pivotTarget('${p.target}','${p.mod}',true)">Run on ${p.target}</button></div></div>`).join("")}</div>`;
+      <div class="search-deck" style="margin-bottom:16px;">
+        <div class="deck-glow" aria-hidden="true"></div>
+        <div style="font-family:var(--font-display);font-size:1.45rem;margin-bottom:10px;">OSINT <span class="grad-text">Reconnaissance Matrix</span></div>
+        <div class="search-row">
+          <div class="input-icon-wrap">
+            <span class="in-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+            <input class="deck-input mono" id="quickTargetInput" value="${escHtml(tVal)}" placeholder="Enter domain, IP, ASN, email, +phone, or username" oninput="setQuickModuleTarget(this.value)" />
+          </div>
+        </div>
+      </div>
+      <div class="filter-row" style="margin-bottom:16px;">${filterPills}</div>
+      ${shownCats.map(sec => `
+        <div class="matrix-section">
+          <div class="matrix-sec-title"><span>${escHtml(sec.title)}</span><div class="matrix-sec-line"></div></div>
+          <div class="grid-3">${sec.items.map(p => `
+            <div class="mod-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+                  <strong style="font-size:13.5px;">${escHtml(p.title)}</strong>
+                  <span class="badge badge-low">${escHtml(p.badge)}</span>
+                </div>
+                <p style="font-size:12px;color:var(--muted-fg);line-height:1.5;">${escHtml(p.desc)}</p>
+              </div>
+              <button class="btn btn-primary btn-sm" style="height:34px;" onclick="pivotTarget(document.getElementById('quickTargetInput').value.trim() || 'nmap.org','${p.mod}',true)">Launch ${escHtml(p.mod)}</button>
+            </div>`).join("")}
+          </div>
+        </div>`).join("")}`;
   }
+
+  /* ─── View 3: History & Exports ─── */
+  window.filterHistoryPage = q => { STATE.historyQuery = q; renderHistoryPage(); };
 
   function renderHistoryPage() {
     const tab = getActiveTab();
     const exportsHtml = tab.jobId
-      ? ["json", "md", "csv", "sarif", "graph"].map(f => `<a class="btn btn-primary btn-sm" href="/api/export/${tab.jobId}/${f}">${f.toUpperCase()}</a>`).join("")
-      : `<span style="font-size:12px;color:var(--text-muted);">Run a scan in Workbench to export Markdown, CSV, SARIF, JSON, or HTML Graph.</span>`;
-
-    const rows = STATE.historyRows.length ? STATE.historyRows.map(h => `
+      ? ["json", "md", "csv", "sarif", "graph"].map(f =>
+          `<a class="btn btn-primary btn-sm" style="height:34px;" href="/api/export/${tab.jobId}/${f}" onclick="showToast('Downloading ${f.toUpperCase()}…','var(--accent)')">Export ${f.toUpperCase()}</a>`
+        ).join("")
+      : `<span style="font-size:12.5px;color:var(--muted-fg);">Run a live scan to generate downloadable JSON, Markdown, CSV, SARIF, or standalone HTML Graph files.</span>`;
+    const q = (STATE.historyQuery || "").toLowerCase();
+    const filtered = STATE.historyRows.filter(h => !q || (h.target || "").toLowerCase().includes(q));
+    const rows = filtered.length ? filtered.map(h => `
       <tr>
-        <td class="mono">${escHtml(h.timestamp)}</td>
-        <td class="mono" style="color:var(--text-primary);">${escHtml(h.target)}</td>
+        <td class="mono" style="color:var(--muted-fg);">${escHtml(h.timestamp)}</td>
+        <td class="mono" style="font-weight:600;">${escHtml(h.target)}</td>
         <td>${sevBadge(h.risk_level || "LOW")} <span class="mono">${h.risk_score ?? 0}/100</span></td>
-        <td><button class="btn btn-sm" onclick="pivotTarget('${escHtml(h.target)}','bgp',true)">Re-open</button></td>
-      </tr>`).join("") : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--text-muted);">No scan history recorded yet.</td></tr>`;
+        <td class="mono">${h.modules_completed ?? 0}/${h.modules_total ?? 0}</td>
+        <td style="display:flex;gap:6px;">
+          <button class="btn btn-sm btn-primary" style="height:28px;padding:0 12px;font-size:11.5px;" onclick="openSavedScan(${Number(h.id)})">Load</button>
+          <button class="btn btn-sm btn-outline" style="height:28px;" data-pivot="${escHtml(h.target)}" onclick="pivotTarget(this.dataset.pivot,'full_free',true)">Re-scan</button>
+        </td>
+      </tr>`).join("") : `<tr><td colspan="5" style="text-align:center;padding:28px;color:var(--muted-fg);">No matching scan history records.</td></tr>`;
 
     document.getElementById("historyPane").innerHTML = `
-      <div style="display:grid;gap:14px;">
-        <div class="panel"><div class="panel-header"><span class="panel-title">Export Active Scan (${escHtml(tab.target || "None")})</span></div>
-        <div class="panel-body" style="display:flex;gap:8px;flex-wrap:wrap;">${exportsHtml}</div></div>
-        <div class="panel"><div class="panel-header"><span class="panel-title">SQLite Scan History</span></div>
-        <table class="data-table"><thead><tr><th>Timestamp</th><th>Target</th><th>Risk</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="assets-stack">
+        <div class="panel"><div class="panel-header"><span class="panel-title">Executive Exports (${escHtml(tab.target || "None")})</span></div><div class="panel-body" style="display:flex;gap:10px;flex-wrap:wrap;">${exportsHtml}</div></div>
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">SQLite Scan Archive (${filtered.length})</span>
+            <input class="input mono" style="height:31px;width:220px;font-size:12px;" placeholder="Search history…" value="${escHtml(STATE.historyQuery)}" oninput="filterHistoryPage(this.value)" />
+          </div>
+          <div class="table-scroll"><table class="data-table"><thead><tr><th>Timestamp</th><th>Target</th><th>Risk</th><th>Modules</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </div>
       </div>`;
   }
 
+  /* ─── View 4: Sources & Cache ─── */
+  window.clearPlatformCache = async () => {
+    try {
+      const r = await fetch("/api/cache/clear", { method: "POST" });
+      const d = await r.json();
+      showToast(`Cleared ${d.cleared ?? 0} cached artifact(s).`, "var(--sev-safe)");
+    } catch {
+      showToast("Failed to clear cache.", "var(--sev-critical)");
+    }
+  };
+
   async function renderSourcesPage() {
-    document.getElementById("sourcesPane").innerHTML = `<div class="panel"><div class="panel-body">Checking backend OSINT modules...</div></div>`;
+    document.getElementById("sourcesPane").innerHTML = `<div class="panel"><div class="panel-body">Checking backend OSINT sources…</div></div>`;
     try { STATE.sources = (await fetch("/api/sources").then(r => r.json())).sources || []; } catch {}
     document.getElementById("sourcesPane").innerHTML = `
-      <div class="grid-3">${STATE.sources.map(s => `
-        <div class="panel"><div class="panel-header"><span class="panel-title">${escHtml(s.name)}</span>${sevBadge(s.status)}</div>
-        <div class="panel-body" style="font-size:12px;color:var(--text-muted);">${s.error ? escHtml(s.error) : "Ready for execution."}</div></div>`).join("")}</div>`;
+      <div class="assets-stack">
+        <div class="search-deck" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="font-size:10px;font-family:var(--font-mono);color:#dedede;text-transform:uppercase;">Engine Diagnostics</div>
+            <div style="font-family:var(--font-display);font-size:1.45rem;">Sources &amp; <span class="grad-text">Cache Management</span></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn deck-cfg-btn" onclick="renderSourcesPage()">Refresh Health</button>
+            <button class="btn btn-primary" onclick="clearPlatformCache()">Clear Scan Cache</button>
+          </div>
+        </div>
+        <div class="grid-3">${STATE.sources.map(s => `
+          <div class="mod-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <strong>${escHtml(s.name)}</strong>
+              ${sevBadge(s.status)}
+            </div>
+            <div style="font-size:12px;color:var(--muted-fg);">${s.error ? escHtml(s.error) : "Operational — ready for zero-key execution."}</div>
+          </div>`).join("")}
+        </div>
+      </div>`;
   }
 
-  /* ─── Command Palette (⌘K) ─── */
+  /* ─── Command Palette (Ctrl+K) ─── */
   let cmdSelIdx = 0;
   window.openCmdPalette = function () {
     document.getElementById("cmdModal").classList.add("open");
@@ -545,14 +1813,20 @@
       ...Object.entries(MODULE_META).map(([k, v]) => ({ label: `Go to ${v.label}`, tag: v.section, run: () => switchModule(k) })),
       ...STATE.tabs.map(t => ({ label: `Switch Tab: ${t.target || "new"}`, tag: t.module, run: () => { switchModule("workbench"); selectTab(t.id); } }))
     ];
-    if (q && (q.includes(".") || q.startsWith("as"))) items.unshift({ label: `Run BGP Scan: ${q}`, tag: "Live", run: () => pivotTarget(q, "bgp", true) });
-    return items.filter(it => !q || it.label.toLowerCase().includes(q));
+    if (q) {
+      const et = detectEntityType(q);
+      const suggestedMod = et === "EMAIL" ? "email" : et === "PHONE" ? "phone" : et === "ASN" ? "bgp" : et === "USERNAME" ? "username" : "full_free";
+      items.unshift({ label: `Investigate ${q} (${suggestedMod})`, tag: et, run: () => pivotTarget(q, suggestedMod, true) });
+    }
+    return items.filter(it => !q || it.label.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q));
   }
 
   window.renderCmdItems = function () {
     const opts = getCmdOptions();
     cmdSelIdx = Math.min(cmdSelIdx, Math.max(0, opts.length - 1));
-    document.getElementById("cmdList").innerHTML = opts.map((o, i) => `<div class="cmd-item ${i === cmdSelIdx ? "selected" : ""}" onclick="execCmdIdx(${i})"><span>${escHtml(o.label)}</span><span class="badge">${escHtml(o.tag)}</span></div>`).join("");
+    document.getElementById("cmdList").innerHTML = opts.map((o, i) =>
+      `<div class="cmd-item ${i === cmdSelIdx ? "selected" : ""}" onclick="execCmdIdx(${i})"><span>${escHtml(o.label)}</span><span class="badge">${escHtml(o.tag)}</span></div>`
+    ).join("");
   };
   window.execCmdIdx = i => { const opts = getCmdOptions(); if (opts[i]) { closeCmdPalette(); opts[i].run(); } };
 
@@ -568,24 +1842,50 @@
     }
   });
 
+  function renderSidebarRecents() {
+    const el = document.getElementById("sidebarRecentTargets");
+    if (!el) return;
+    if (!STATE.historyRows.length) {
+      el.innerHTML = `<div style="padding:4px 8px;font-size:11px;color:var(--muted-fg);">No saved targets yet</div>`;
+      return;
+    }
+    el.innerHTML = STATE.historyRows.slice(0, 5).map(h => `
+      <button class="recent-side-btn" onclick="openSavedScan(${Number(h.id)})">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(h.target)}</span>
+        <span style="color:var(--accent-text);">${h.risk_score ?? 0}</span>
+      </button>`).join("");
+  }
+
   async function loadHistory() {
     try {
       STATE.historyRows = (await fetch("/api/history").then(r => r.json())).scans || [];
+      const b = document.getElementById("badgeHistory");
+      if (b) b.textContent = String(STATE.historyRows.length);
+      renderSidebarRecents();
       if (STATE.activeModule === "workbench" && getActiveTab().subTab === "history") renderWorkbench();
     } catch {}
   }
 
   async function init() {
-    try {
-      const h = await fetch("/api/health").then(r => r.json());
-      document.getElementById("hdrStatus").textContent = `v${h.version} Online`;
-    } catch {
-      document.getElementById("hdrDot").classList.add("offline");
-      document.getElementById("hdrStatus").textContent = "Offline";
-    }
-    await loadHistory();
+    let savedTheme = "dark";
+    try { savedTheme = localStorage.getItem("intelcore_theme") || "dark"; } catch {}
+    applyTheme(savedTheme);
     renderWorkbench();
+
+    fetch("/api/health").then(r => r.json()).then(h => {
+      document.getElementById("hdrStatus").textContent = `v${h.version} Operational`;
+    }).catch(() => {
+      document.getElementById("hdrDot").classList.add("offline");
+      document.getElementById("hdrStatus").textContent = "Server Offline";
+    });
+
+    await loadHistory();
+    const firstTab = getActiveTab();
+    if (STATE.historyRows.length && !Object.keys(firstTab.raw || {}).length && !firstTab.scanning) {
+      await openSavedScan(STATE.historyRows[0].id, true);
+    }
   }
 
   init();
 })();
+

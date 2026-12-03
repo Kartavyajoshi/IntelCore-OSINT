@@ -44,7 +44,7 @@ def extract_forensic_details(domain, subdomains, default_country_code="+91"):
         try:
             url = f"https://{target}"
             headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-            response = requests.get(url, headers=headers, timeout=8, verify=False)
+            response = requests.get(url, headers=headers, timeout=8, verify=True)
             
             if response.status_code == 200:
                 text = response.text

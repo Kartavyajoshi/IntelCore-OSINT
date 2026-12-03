@@ -15,23 +15,23 @@ sys.path.insert(0, os.path.join(BASE_DIR, "functions"))
 
 # ── Palette ───────────────────────────────────────────────────────────────────
 C = {
-    "bg":       "#0d1117",   # deep charcoal background
-    "sidebar":  "#0a0e17",   # near-black sidebar
-    "card":     "#161b22",   # dark elevated card
-    "card2":    "#1c2333",   # slightly lighter card alt
-    "border":   "#30363d",   # subtle border
-    "cyan":     "#00d4ff",   # electric cyan primary
-    "cyan_d":   "#00a8cc",   # dimmed cyan (hover/pressed)
-    "purple":   "#a855f7",   # vivid violet secondary
-    "green":    "#00e676",   # neon green success
-    "amber":    "#ffab00",   # warm amber warning
-    "red":      "#ff4757",   # crimson danger
-    "text":     "#e6edf3",   # bright readable text
-    "muted":    "#8b949e",   # medium gray label text
-    "dim":      "#484f58",   # dimmed borders / minor text
+    "bg":       "#060606",   # deep charcoal background
+    "sidebar":  "#080808",   # near-black sidebar
+    "card":     "#111111",   # dark elevated card
+    "card2":    "#171717",   # slightly lighter card alt
+    "border":   "#2a2a2a",   # subtle border
+    "cyan":     "#f2f2f2",   # primary (near-white)
+    "cyan_d":   "#b0b0b0",   # muted primary (hover/pressed)
+    "purple":   "#8a8a8a",   # secondary grey
+    "green":    "#d0d0d0",   # success (light grey)
+    "amber":    "#a6a6a6",   # warning (mid grey)
+    "red":      "#e0e0e0",   # danger (bright grey)
+    "text":     "#f5f5f5",   # bright readable text
+    "muted":    "#9a9a9a",   # medium gray label text
+    "dim":      "#5c5c5c",   # dimmed borders / minor text
     "white":    "#ffffff",
-    "glow":     "#00d4ff22", # cyan glow tint (transparent)
-    "card_hl":  "#1f2937",   # card hover highlight
+    "glow":     "#f2f2f222", # soft white glow (transparent)
+    "card_hl":  "#1c1c1c",   # card hover highlight
 }
 
 # ── Typography ─────────────────────────────────────────────────────────────────
@@ -180,7 +180,7 @@ class DetailDialog(tk.Toplevel):
 
 
 class NeonButton(tk.Canvas):
-    """Fully custom neon-border button with hover glow."""
+    """Fully custom monochrome-border button with hover glow."""
     def __init__(self, master, text="", command=None,
                  color=None, width=160, height=36,
                  font=None, icon="", tooltip=None, **kw):
@@ -270,9 +270,9 @@ class NeonButton(tk.Canvas):
 
 class NavButton(tk.Frame):
     """Left sidebar navigation item."""
-    NORMAL_BG  = "#0a0e17"
-    HOVER_BG   = "#151d2b"
-    ACTIVE_BG  = "#0d1520"
+    NORMAL_BG  = "#080808"
+    HOVER_BG   = "#161616"
+    ACTIVE_BG  = "#101010"
 
     def __init__(self, master, icon, label, command=None, **kw):
         super().__init__(master, bg=self.NORMAL_BG, cursor="hand2", **kw)
@@ -286,11 +286,11 @@ class NavButton(tk.Frame):
         inner.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=8)
 
         self._icon_lbl = tk.Label(inner, text=icon,  font=("Segoe UI", 14),
-                                  bg=self.NORMAL_BG, fg="#58647a")
+                                  bg=self.NORMAL_BG, fg="#5a5a5a")
         self._icon_lbl.pack(side=tk.LEFT, padx=(0, 8))
 
         self._text_lbl = tk.Label(inner, text=label, font=F["nav"],
-                                  bg=self.NORMAL_BG, fg="#58647a",
+                                  bg=self.NORMAL_BG, fg="#5a5a5a",
                                   anchor="w")
         self._text_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -305,11 +305,11 @@ class NavButton(tk.Frame):
 
     def _on_enter(self, _):
         if not self._active:
-            self._set_bg(self.HOVER_BG, text_color="#c9d1d9")
+            self._set_bg(self.HOVER_BG, text_color="#cfcfcf")
 
     def _on_leave(self, _):
         if not self._active:
-            self._set_bg(self.NORMAL_BG, text_color="#58647a")
+            self._set_bg(self.NORMAL_BG, text_color="#5a5a5a")
 
     def set_active(self, active: bool):
         self._active = active
@@ -318,11 +318,11 @@ class NavButton(tk.Frame):
             self._set_bg(self.ACTIVE_BG, text_color=C["cyan"])
         else:
             self._indicator.config(bg=self.NORMAL_BG)
-            self._set_bg(self.NORMAL_BG, text_color="#58647a")
+            self._set_bg(self.NORMAL_BG, text_color="#5a5a5a")
 
     def _set_bg(self, bg, text_color=None):
         """Set background and text color for nav item and all children."""
-        tc = text_color or "#58647a"
+        tc = text_color or "#5a5a5a"
         for w in (self,):
             try:
                 w.config(bg=bg)
@@ -470,10 +470,10 @@ class Toast:
     """Slide-in toast notification system for the application."""
     _instances = []  # Track active toasts for stacking
     TYPES = {
-        "success": {"icon": "✓", "color": "#00e676", "bg": "#0d2818"},
-        "error":   {"icon": "✗", "color": "#ff4757", "bg": "#2d0f12"},
-        "warning": {"icon": "⚠", "color": "#ffab00", "bg": "#2d2200"},
-        "info":    {"icon": "ℹ", "color": "#00d4ff", "bg": "#0d1a2d"},
+        "success": {"icon": "✓", "color": "#d0d0d0", "bg": "#161616"},
+        "error":   {"icon": "✗", "color": "#e0e0e0", "bg": "#1a1a1a"},
+        "warning": {"icon": "⚠", "color": "#a6a6a6", "bg": "#181818"},
+        "info":    {"icon": "ℹ", "color": "#f2f2f2", "bg": "#111111"},
     }
 
     def __init__(self, master, message, toast_type="info", duration=4000):
@@ -607,7 +607,7 @@ class BasePanel(tk.Frame):
                          foreground=C["cyan"], font=F["badge"],
                          borderwidth=0, relief="flat")
         style.map("Wazuh.Treeview",
-                  background=[("selected", "#2d1b69")],
+                  background=[("selected", "#1c1c1c")],
                   foreground=[("selected", "#ffffff")])
 
         # Scrollbar wrapper
@@ -2493,21 +2493,21 @@ class IntelCoreApp(tk.Tk):
         self._status_lbl.pack(side=tk.RIGHT, padx=10)
 
         # ── Status bar ────────────────────────────────────────────────────
-        sb = tk.Frame(self, bg="#080c14", height=28)
+        sb = tk.Frame(self, bg="#080808", height=28)
         sb.pack(fill=tk.X, side=tk.BOTTOM)
         sb.pack_propagate(False)
         self._sb_lbl = tk.Label(sb, text="  ●  Ready", font=F["tiny"],
-                                 bg="#080c14", fg=C["green"])
+                                 bg="#080808", fg=C["green"])
         self._sb_lbl.pack(side=tk.LEFT, padx=8)
 
         # Dynamic System Health Telemetry Indicator
         self._sys_health_lbl = tk.Label(sb, text="SYS: OK  |  CPU: 0%  |  RAM: 0%", font=F["tiny"],
-                                         bg="#080c14", fg=C["dim"])
+                                         bg="#080808", fg=C["dim"])
         self._sys_health_lbl.pack(side=tk.LEFT, padx=30)
         self._update_sys_health()
 
         tk.Label(sb, text="Educational Purpose Only — Use Responsibly",
-                 font=F["tiny"], bg="#080c14", fg=C["dim"]).pack(side=tk.RIGHT, padx=12)
+                 font=F["tiny"], bg="#080808", fg=C["dim"]).pack(side=tk.RIGHT, padx=12)
 
         # ── Main area ──────────────────────────────────────────────────────
         main = tk.Frame(self, bg=C["bg"])

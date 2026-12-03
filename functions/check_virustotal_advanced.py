@@ -17,7 +17,7 @@ def check_virustotal_critical(domain, api_key):
         headers = {'x-apikey': api_key}
         
         # Timeout set to 15s to prevent hanging
-        response = requests.get(url, headers=headers, timeout=15, verify=False)
+        response = requests.get(url, headers=headers, timeout=15, verify=True)
         
         if response.status_code == 404:
             return {'status': 'empty', 'message': 'Domain not found in VirusTotal.'}

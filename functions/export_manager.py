@@ -25,9 +25,21 @@ def build_entity_graph(scan_data: Dict[str, Any]) -> Dict[str, List[Dict[str, An
 
     root_id = f"domain:{target}"
     risk_level = (scan_data.get("risk_score") or {}).get("level", "LOW")
-    _add_node(root_id, target, "domain", risk_level)
+    # An IP/ASN target is not a domain; label the root honestly so the graph does
+    # not claim a domain node for an address.
+    try:
+        import ipaddress
 
-    # IPs & ASNs from bgp_asn or ip_intelligence
+        _is_ip = ipaddress.ip_address(str(target)) is not None
+    except ValueError:
+        _is_ip = str(target).upper().startswith("AS") and str(target)[2:].isdigit()
+    root_group = "ip" if _is_ip else "domain"
+    if str(target).upper().startswith("AS") and str(target)[2:].isdigit():
+        root_group = "asn"
+        root_id = f"asn:{target}"
+    _add_node(root_id, target, root_group, risk_level)
+
+    # IPs & ASNs from bgp_asn, ip_intelligence, or dns_enum
     bgp = scan_data.get("bgp_asn") or {}
     for mapping in bgp.get("mappings", [])[:15]:
         ip = mapping.get("ip")
@@ -42,28 +54,55 @@ def build_entity_graph(scan_data: Dict[str, Any]) -> Dict[str, List[Dict[str, An
                 _add_node(asn_id, asn_label, "asn")
                 _add_edge(ip_id, asn_id, "announced_by")
 
-    # Subdomains from certificate / dns
+    ip_intel = scan_data.get("ip_intelligence") or {}
+    if isinstance(ip_intel, dict) and ip_intel.get("ip_address"):
+        ip = ip_intel["ip_address"]
+        ip_id = f"ip:{ip}"
+        _add_node(ip_id, ip, "ip")
+        _add_edge(root_id, ip_id, "resolves_to")
+
+    # Subdomains from certificate, dns_enum, or subdomain_takeover
     certs = scan_data.get("certificate") or scan_data.get("certificates") or {}
     subdomains: List[str] = []
     if isinstance(certs, dict):
         subdomains.extend(certs.get("subdomains", []))
+        subdomains.extend(certs.get("subdomains_from_certs", []))
     elif isinstance(certs, list):
         for c in certs:
             if isinstance(c, dict):
                 subdomains.extend(c.get("subdomains", []))
+    dns_enum = scan_data.get("dns_enum") or {}
+    if isinstance(dns_enum, dict):
+        for s in dns_enum.get("subdomains", []):
+            if isinstance(s, dict) and s.get("subdomain"):
+                subdomains.append(s["subdomain"])
+            elif isinstance(s, str):
+                subdomains.append(s)
+    domain_intel = scan_data.get("domain_intel") or {}
+    if isinstance(domain_intel, dict):
+        subdomains.extend((domain_intel.get("ct") or {}).get("subdomains") or [])
     for sub in sorted(set(subdomains))[:20]:
         sub_id = f"sub:{sub}"
         _add_node(sub_id, sub, "subdomain")
         _add_edge(root_id, sub_id, "has_subdomain")
 
-    # Cloud buckets
+    # Cloud buckets - only attributed buckets are presented as the target's assets.
     cloud = scan_data.get("cloud_buckets") or {}
     for bucket in cloud.get("buckets", [])[:15]:
         b_name = f"{bucket.get('provider')}:{bucket.get('bucket')}"
         b_id = f"bucket:{b_name}"
-        b_risk = "CRITICAL" if bucket.get("status") == "PUBLIC_LISTABLE" else "INFO"
-        _add_node(b_id, b_name, "cloud_bucket", b_risk)
-        _add_edge(root_id, b_id, "cloud_asset")
+        attribution = bucket.get("attribution", "unverified")
+        if attribution == "confirmed":
+            b_risk = "CRITICAL" if bucket.get("status") == "PUBLIC_LISTABLE" else "HIGH"
+            relation = "cloud_asset"
+        elif attribution == "probable":
+            b_risk = "LOW"
+            relation = "possible_cloud_asset"
+        else:
+            b_risk = "INFO"
+            relation = "unrelated_bucket_name_match"
+        _add_node(b_id, f"{b_name} ({attribution})", "cloud_bucket", b_risk)
+        _add_edge(root_id, b_id, relation)
 
     # GitHub repositories
     gh = scan_data.get("github_osint") or {}
@@ -93,27 +132,72 @@ def build_entity_graph(scan_data: Dict[str, Any]) -> Dict[str, List[Dict[str, An
     return {"nodes": nodes, "edges": edges}
 
 
-def _collect_findings_rows(scan_data: Dict[str, Any]) -> List[Tuple[str, str, str, str]]:
-    """Return normalized (category, severity, title, detail) rows across modules."""
-    rows: List[Tuple[str, str, str, str]] = []
+def _collect_findings_rows(scan_data: Dict[str, Any]) -> List[Tuple[str, str, str, str, str]]:
+    """Return normalized ``(category, severity, confidence, title, detail)`` rows.
+
+    Prefers the unified ``findings`` list (which carries confidence and
+    provenance).  Falls back to scraping individual module payloads so that
+    historical scan records still export correctly.
+    """
+    rows: List[Tuple[str, str, str, str, str]] = []
+
+    findings = scan_data.get("findings") or (scan_data.get("risk_score") or {}).get("findings") or []
+    if findings:
+        for finding in findings:
+            rows.append((
+                str(finding.get("category", "Finding")),
+                str(finding.get("severity", "INFO")),
+                str(finding.get("confidence", "low")),
+                str(finding.get("title", "")),
+                str(finding.get("detail") or "; ".join(finding.get("evidence") or [])),
+            ))
+        return rows
+
+    # ── Legacy fallback ──────────────────────────────────────────────────────
     risk = scan_data.get("risk_score") or {}
     for factor in risk.get("factors", []):
         sev = "CRITICAL" if "[CRITICAL]" in factor else "HIGH" if "[WARN]" in factor else "INFO"
-        rows.append(("RiskFactor", sev, factor, ""))
+        rows.append(("RiskFactor", sev, "medium", factor, ""))
 
     for gap in (scan_data.get("correlations") or {}).get("security_gaps", []):
-        rows.append((gap.get("category", "Gap"), gap.get("severity", "MEDIUM"), gap.get("finding", ""), ""))
+        rows.append((gap.get("category", "Gap"), gap.get("severity", "MEDIUM"), "medium",
+                     gap.get("finding", ""), ""))
 
-    for bucket in (scan_data.get("cloud_buckets") or {}).get("buckets", []):
-        sev = "CRITICAL" if bucket.get("status") == "PUBLIC_LISTABLE" else "INFO"
-        rows.append(("CloudBucket", sev, f"{bucket.get('provider')}://{bucket.get('bucket')}", bucket.get("url", "")))
+    cloud = scan_data.get("cloud_buckets") or {}
+    for bucket in cloud.get("buckets", []):
+        attribution = bucket.get("attribution", "unverified")
+        if attribution == "confirmed":
+            sev = "CRITICAL" if bucket.get("status") == "PUBLIC_LISTABLE" else "HIGH"
+        elif attribution == "probable":
+            sev = "LOW"
+        else:
+            sev = "INFO"
+        rows.append((
+            "CloudBucket", sev, bucket.get("confidence", "low"),
+            f"{bucket.get('provider')}://{bucket.get('bucket')}",
+            "; ".join(bucket.get("evidence") or [bucket.get("url", "")]),
+        ))
 
     for secret in (scan_data.get("js_endpoints") or {}).get("potential_secrets", []):
-        rows.append(("JSSecret", "CRITICAL", secret.get("type", "Secret"), secret.get("source", "")))
+        rows.append(("JSSecret", "CRITICAL", "high", secret.get("type", "Secret"), secret.get("source", "")))
 
     gh = scan_data.get("github_osint") or {}
     for path in gh.get("exposed_git_paths", []):
-        rows.append(("GitExposure", "CRITICAL", "Exposed .git artifact", path))
+        rows.append(("GitExposure", "CRITICAL", "high", "Exposed .git artifact", path))
+
+    dns_sec = scan_data.get("dns_security") or {}
+    for issue in dns_sec.get("all_issues", []):
+        rows.append(("DNSSecurity", "MEDIUM", "high", issue, dns_sec.get("security_grade", "")))
+
+    for hdr in ((scan_data.get("http_headers") or {}).get("security_headers") or {}).get("missing", []):
+        rows.append(("HTTPHeaders", "LOW", "high", f"Missing header: {hdr}", ""))
+
+    takeover = scan_data.get("subdomain_takeover") or {}
+    for f in takeover.get("findings", []):
+        verdict = f.get("verdict")
+        sev = "CRITICAL" if verdict == "CONFIRMED" else "HIGH" if verdict == "DANGLING" else "LOW"
+        rows.append((f"Takeover/{verdict or 'INFO'}", sev, f.get("confidence", "low"),
+                     f"{f.get('subdomain')} -> {f.get('cname_target')}", f.get("risk_reason", "")))
 
     return rows
 
@@ -142,14 +226,50 @@ def export_markdown(scan_data: Dict[str, Any], output_path: Path) -> Path:
         "",
         "## Key Findings & Risk Factors",
         "",
-        "| Category | Severity | Finding | Detail |",
-        "|----------|----------|---------|--------|",
+        "| Category | Severity | Confidence | Finding | Detail |",
+        "|----------|----------|------------|---------|--------|",
     ]
     if rows:
-        for cat, sev, title, detail in rows:
-            lines.append(f"| {cat} | {sev} | {title} | {detail} |")
+        for cat, sev, conf, title, detail in rows:
+            lines.append(f"| {cat} | {sev} | {conf} | {title} | {detail} |")
     else:
-        lines.append("| Summary | INFO | No significant risk factors detected | - |")
+        lines.append("| Summary | INFO | - | No significant risk factors detected | - |")
+
+    # Autonomous mode adds a plan and ready-to-apply remediation.
+    plan = scan_data.get("auto_plan") or {}
+    if plan:
+        profile = scan_data.get("auto_profile") or {}
+        lines += [
+            "",
+            "## Autonomous Plan",
+            "",
+            f"- Interpreted as: **{profile.get('kind', 'unknown')}** "
+            f"(confidence: {profile.get('confidence', 'low')})",
+            f"- Modules executed: **{plan.get('step_count', 0)}**",
+            "",
+        ]
+        for step in plan.get("steps") or []:
+            lines.append(f"- `{step.get('id')}` - {step.get('label')}: {step.get('reason')}")
+        for skip in plan.get("skipped") or []:
+            lines.append(f"- _skipped_ `{skip.get('id')}` - {skip.get('reason')}")
+
+    actions = scan_data.get("actions") or []
+    if actions:
+        order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+        lines += ["", "## Remediation (auto-generated)", ""]
+        for idx, action in enumerate(sorted(actions, key=lambda a: order.get(a.get("severity"), 9)), 1):
+            lines += [
+                f"### {idx}. [{action.get('severity')}] {action.get('title')}",
+                "",
+                f"**Why:** {action.get('why')}",
+                "",
+                "```",
+                str(action.get("fix", "")),
+                "```",
+                "",
+                f"**Verify:** `{action.get('verify')}`",
+                "",
+            ]
 
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return output_path
@@ -158,12 +278,14 @@ def export_markdown(scan_data: Dict[str, Any], output_path: Path) -> Path:
 def export_csv(scan_data: Dict[str, Any], output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     rows = _collect_findings_rows(scan_data)
-    with output_path.open("w", newline="", encoding="utf-8") as handle:
+    # utf-8-sig: Excel on Windows assumes the ANSI code page for plain UTF-8 CSV,
+    # which turns an en dash in a finding into mojibake. The BOM fixes that.
+    with output_path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["target", "category", "severity", "finding", "detail"])
+        writer.writerow(["target", "category", "severity", "confidence", "finding", "detail"])
         target = scan_data.get("target", "unknown")
-        for cat, sev, title, detail in rows:
-            writer.writerow([target, cat, sev, title, detail])
+        for cat, sev, conf, title, detail in rows:
+            writer.writerow([target, cat, sev, conf, title, detail])
     return output_path
 
 
@@ -175,12 +297,13 @@ def export_sarif(scan_data: Dict[str, Any], output_path: Path) -> Path:
 
     level_map = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "INFO": "note", "LOW": "note"}
     results = []
-    for idx, (cat, sev, title, detail) in enumerate(rows, start=1):
+    for idx, (cat, sev, conf, title, detail) in enumerate(rows, start=1):
         results.append({
             "ruleId": f"INTELCORE-{cat.upper()}-{idx}",
             "level": level_map.get(sev, "note"),
             "message": {"text": f"{title}" + (f" ({detail})" if detail else "")},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": detail or f"https://{target}"}}}],
+            "properties": {"severity": sev, "confidence": conf},
         })
 
     sarif = {
@@ -190,7 +313,7 @@ def export_sarif(scan_data: Dict[str, Any], output_path: Path) -> Path:
             "tool": {
                 "driver": {
                     "name": "IntelCore-OSINT",
-                    "version": "2.0.0",
+                    "version": "2.3.0",
                     "informationUri": "https://github.com/Kartavyajoshi/IntelCore-OSINT",
                 }
             },
@@ -214,11 +337,11 @@ def export_graph_html(scan_data: Dict[str, Any], output_path: Path) -> Path:
 <meta charset="UTF-8">
 <title>IntelCore Entity Graph - {target}</title>
 <style>
-  body {{ margin:0; background:#0b1020; color:#e2e8f0; font-family:system-ui,sans-serif; overflow:hidden; }}
-  header {{ padding:12px 20px; background:#111827; border-bottom:1px solid #1f2937; display:flex; justify-content:space-between; align-items:center; }}
-  .badge {{ background:#1e293b; padding:4px 10px; border-radius:999px; font-size:12px; color:#38bdf8; }}
+  body {{ margin:0; background:#0b0b0b; color:#e6e6e6; font-family:system-ui,sans-serif; overflow:hidden; }}
+  header {{ padding:12px 20px; background:#111111; border-bottom:1px solid #1c1c1c; display:flex; justify-content:space-between; align-items:center; }}
+  .badge {{ background:#1a1a1a; padding:4px 10px; border-radius:999px; font-size:12px; color:#b8b8b8; }}
   svg {{ width:100vw; height:calc(100vh - 50px); display:block; }}
-  .node text {{ fill:#e2e8f0; font-size:11px; pointer-events:none; }}
+  .node text {{ fill:#e6e6e6; font-size:11px; pointer-events:none; }}
 </style>
 </head>
 <body>
@@ -231,7 +354,7 @@ def export_graph_html(scan_data: Dict[str, Any], output_path: Path) -> Path:
 const data = {graph_json};
 const svg = document.getElementById('graph');
 const W = window.innerWidth, H = window.innerHeight - 50;
-const colors = {{ domain:'#38bdf8', ip:'#22c55e', asn:'#a855f7', subdomain:'#60a5fa', cloud_bucket:'#f59e0b', github_repo:'#ec4899', api_endpoint:'#14b8a6', email:'#f43f5e' }};
+const colors = {{ domain:'#b8b8b8', ip:'#4a4a4a', asn:'#8a8a8a', subdomain:'#6e6e6e', cloud_bucket:'#8f8f8f', github_repo:'#787878', api_endpoint:'#a8a8a8', email:'#c4c4c4' }};
 const pos = {{}};
 const cx = W / 2, cy = H / 2;
 data.nodes.forEach((n, i) => {{
@@ -248,7 +371,7 @@ data.edges.forEach(e => {{
   const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
   line.setAttribute('x1', s.x); line.setAttribute('y1', s.y);
   line.setAttribute('x2', t.x); line.setAttribute('y2', t.y);
-  line.setAttribute('stroke', '#334155'); line.setAttribute('stroke-width', '1.5');
+  line.setAttribute('stroke', '#262626'); line.setAttribute('stroke-width', '1.5');
   svg.appendChild(line);
 }});
 data.nodes.forEach(n => {{
@@ -258,7 +381,7 @@ data.nodes.forEach(n => {{
   const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
   c.setAttribute('cx', p.x); c.setAttribute('cy', p.y);
   c.setAttribute('r', n.group === 'domain' ? 18 : 10);
-  c.setAttribute('fill', n.risk === 'CRITICAL' ? '#ef4444' : (colors[n.group] || '#64748b'));
+  c.setAttribute('fill', n.risk === 'CRITICAL' ? '#f2f2f2' : (colors[n.group] || '#6b6b6b'));
   const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
   t.setAttribute('x', p.x + 14); t.setAttribute('y', p.y + 4);
   t.textContent = n.label;

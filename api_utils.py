@@ -148,21 +148,23 @@ class APISession:
         """GET request with rate limiting and timeout"""
         self.rate_limiter.wait()
         kwargs.setdefault('timeout', self.timeout)
-        kwargs.setdefault('verify', False)
+        # TLS verification stays ON: silently accepting an invalid certificate in
+        # an intelligence tool lets a MITM feed it forged evidence.
+        kwargs.setdefault('verify', True)
         return self.session.get(url, **kwargs)
-    
+
     def post(self, url: str, **kwargs) -> requests.Response:
         """POST request with rate limiting and timeout"""
         self.rate_limiter.wait()
         kwargs.setdefault('timeout', self.timeout)
-        kwargs.setdefault('verify', False)
+        kwargs.setdefault('verify', True)
         return self.session.post(url, **kwargs)
-    
+
     def head(self, url: str, **kwargs) -> requests.Response:
         """HEAD request with rate limiting and timeout"""
         self.rate_limiter.wait()
         kwargs.setdefault('timeout', self.timeout)
-        kwargs.setdefault('verify', False)
+        kwargs.setdefault('verify', True)
         return self.session.head(url, **kwargs)
     
     def close(self):

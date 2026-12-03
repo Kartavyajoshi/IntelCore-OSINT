@@ -54,7 +54,8 @@ class EnhancedExecutor:
                        modules: Dict[str, Callable],
                        args: tuple = (),
                        kwargs: dict = None,
-                       retry_count: int = 2) -> Dict[str, ModuleResult]:
+                       retry_count: int = 2,
+                       module_callback: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, ModuleResult]:
         """
         Execute multiple modules in parallel with timeout and retry
         
@@ -63,6 +64,7 @@ class EnhancedExecutor:
             args: Positional arguments for all modules
             kwargs: Keyword arguments for all modules
             retry_count: Number of retry attempts on failure
+            module_callback: Optional callback invoked as each module starts/completes
         
         Returns:
             Dict of {module_name: ModuleResult}
@@ -70,8 +72,19 @@ class EnhancedExecutor:
         self.start_time = time.time()
         self.results = {}
         kwargs = kwargs or {}
+        total_modules = len(modules)
         
-        logger.info(f"[EXECUTOR] Starting {len(modules)} modules (max {self.max_workers} workers)")
+        logger.info(f"[EXECUTOR] Starting {total_modules} modules (max {self.max_workers} workers)")
+
+        def _notify(payload: Dict[str, Any]) -> None:
+            if module_callback:
+                try:
+                    module_callback(payload)
+                except Exception:
+                    pass
+
+        for module_name in modules:
+            _notify({"module": module_name, "status": "running", "completed": 0, "total": total_modules})
         
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             # Create initial futures
@@ -89,7 +102,6 @@ class EnhancedExecutor:
             
             # Process completed futures
             completed_count = 0
-            total_modules = len(modules)
             
             for future in as_completed(futures):
                 module_name = futures[future]
@@ -104,6 +116,14 @@ class EnhancedExecutor:
                         f"[{status_icon}] {module_name}: {result.status.value} "
                         f"({result.duration:.1f}s) [{completed_count}/{total_modules}]"
                     )
+                    _notify({
+                        "module": module_name,
+                        "status": result.status.value,
+                        "completed": completed_count,
+                        "total": total_modules,
+                        "duration": round(result.duration, 2),
+                        "error": result.error,
+                    })
                     
                 except Exception as e:
                     logger.error(f"[ERROR] {module_name}: {e}")
@@ -112,6 +132,14 @@ class EnhancedExecutor:
                         status=ModuleStatus.FAILED,
                         error=str(e)
                     )
+                    _notify({
+                        "module": module_name,
+                        "status": ModuleStatus.FAILED.value,
+                        "completed": completed_count,
+                        "total": total_modules,
+                        "duration": 0.0,
+                        "error": str(e),
+                    })
         
         self.total_duration = time.time() - self.start_time
         self._print_summary()
@@ -249,7 +277,8 @@ def execute_parallel_modules(modules: Dict[str, Callable],
                             kwargs: dict = None,
                             max_workers: int = 8,
                             timeout_per_module: int = 60,
-                            retry_count: int = 2) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+                            retry_count: int = 2,
+                            module_callback: Optional[Callable[[Dict[str, Any]], None]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Convenience function for parallel execution
     
@@ -261,7 +290,8 @@ def execute_parallel_modules(modules: Dict[str, Callable],
         modules,
         args,
         kwargs,
-        retry_count
+        retry_count,
+        module_callback=module_callback
     )
     
     return executor.get_results(), executor.get_status_report()

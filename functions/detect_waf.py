@@ -62,7 +62,7 @@ def detect_waf(domain, subdomains):
         try:
             url = f"https://{target}"
             # Standard request (Passive Check)
-            r = requests.get(url, timeout=5, headers={'User-Agent': 'Mozilla/5.0'}, verify=False)
+            r = requests.get(url, timeout=5, headers={'User-Agent': 'Mozilla/5.0'}, verify=True)
             headers_lower = {k.lower(): v.lower() for k, v in r.headers.items()}
             cookies = r.cookies.get_dict()
             server_header = headers_lower.get('server', '').lower()
@@ -89,7 +89,7 @@ def detect_waf(domain, subdomains):
             # Send a harmless XSS payload to trigger the WAF
             print(f"    [!] Passive scan failed. Sending provocation payload to {target}...")
             bait_url = f"{url}/?id=<script>alert(1)</script>"
-            r_active = requests.get(bait_url, timeout=5, headers={'User-Agent': 'Mozilla/5.0'}, verify=False)
+            r_active = requests.get(bait_url, timeout=5, headers={'User-Agent': 'Mozilla/5.0'}, verify=True)
 
             # Check if we got blocked (403 Forbidden or 406 Not Acceptable are common WAF responses)
             if r_active.status_code in [403, 406, 501]:

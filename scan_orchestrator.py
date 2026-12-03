@@ -128,6 +128,13 @@ except ImportError as e:
     logger.warning(f"[WARN] bgp_asn_intel not available: {e}")
     bgp_asn_intel = None
 
+try:
+    from domain_intel import passive_domain_recon, crt_sh_subdomains
+except ImportError as e:
+    logger.warning(f"[WARN] domain_intel not available: {e}")
+    passive_domain_recon = None
+    crt_sh_subdomains = None
+
 class ScanOrchestrator:
     """Orchestrates enhanced OSINT scans with robust error handling"""
     
@@ -139,6 +146,9 @@ class ScanOrchestrator:
         self.scan_history = []
         self._cancelled = False
         self._progress_callback = None
+        # Cached module results are replayed unless a caller explicitly asks for a
+        # fresh collection (autonomous mode always wants live evidence).
+        self._use_cache = True
         self._load_history_from_db()
     
     def _load_history_from_db(self):
@@ -166,7 +176,14 @@ class ScanOrchestrator:
         if self._cancelled:
             raise InterruptedError("Scan cancelled by user")
     
-    def run_free_osint_scan(self, domain: str, progress_callback=None) -> Dict[str, Any]:
+    def run_free_osint_scan(
+        self,
+        domain: str,
+        progress_callback=None,
+        module_callback=None,
+        selected_modules=None,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
         """
         Execute quick scan using ONLY free OSINT modules (no API keys required)
         Perfect for initial reconnaissance or budget-constrained scans
@@ -174,9 +191,11 @@ class ScanOrchestrator:
         Args:
             domain: Target domain to scan
             progress_callback: Optional callback(module_name, status, current, total)
+            use_cache: Replay cached module output instead of collecting fresh data
         """
         self._cancelled = False
         self._progress_callback = progress_callback
+        self._use_cache = use_cache
         
         logger.info(f"\n{'='*80}")
         logger.info(f"[FREE OSINT SCAN] Starting for: {domain}")
@@ -238,6 +257,42 @@ class ScanOrchestrator:
                 free_modules['bgp_asn'] = lambda: self._cached_call(
                     'bgp_asn', domain, bgp_asn_intel, domain
                 )
+            if dns_security_analyzer and self.config.scan.enable_dns_security:
+                free_modules['dns_security'] = lambda: self._cached_call(
+                    'dns_security', domain, dns_security_analyzer, domain
+                )
+            if subdomain_takeover_scanner and self.config.scan.enable_subdomain_takeover:
+                # Seed the takeover scan with certificate-transparency subdomains.
+                # crt.sh results are cached inside domain_intel, so this shares the
+                # fetch the dns_enum module performs instead of duplicating it.
+                free_modules['subdomain_takeover'] = lambda: self._cached_call(
+                    'subdomain_takeover', domain, self._run_takeover_with_ct, domain
+                )
+            if threat_intel_lookup and self.config.scan.enable_threat_intel:
+                free_modules['threat_intel'] = lambda: self._cached_call(
+                    'threat_intel', domain, threat_intel_lookup, domain
+                )
+            if passive_domain_recon:
+                free_modules['domain_intel'] = lambda: self._cached_call(
+                    'domain_intel', domain, passive_domain_recon, domain
+                )
+            if selected_modules:
+                allowed = set(selected_modules)
+                if 'port_scan' in allowed:
+                    free_modules['port_scan'] = lambda: network_scanner_free(
+                        domain,
+                        port_range="21,22,25,53,80,110,143,443,445,993,995,1433,3306,3389,5432,6379,8080,8443",
+                        timeout=2,
+                    )
+                if 'waf_detection' in allowed:
+                    free_modules['waf_detection'] = lambda: {'status': 'completed', 'target': domain, 'waf_results': detect_waf(domain, [])}
+                if 'metadata' in allowed and metadata_extractor:
+                    free_modules['metadata'] = lambda: self._cached_call('metadata', domain, metadata_extractor, domain)
+                if 'leak_check' in allowed:
+                    free_modules['leak_check'] = lambda: self._cached_call('leak_check', domain, public_leak_checker, domain)
+                filtered = {k: v for k, v in free_modules.items() if k in allowed}
+                if filtered:
+                    free_modules = filtered
             
             results['modules_total'] = len(free_modules)
             
@@ -248,7 +303,8 @@ class ScanOrchestrator:
                 free_modules,
                 max_workers=self.config.scan.max_threads,
                 timeout_per_module=self.config.scan.timeout_per_module,
-                retry_count=1
+                retry_count=1,
+                module_callback=module_callback
             )
             
             self.scan_results = module_results
@@ -266,6 +322,7 @@ class ScanOrchestrator:
             logger.info("[ANALYSIS] Calculating risk score from free modules...")
             risk_data = self.calculate_risk_score(results)
             results['risk_score'] = risk_data
+            results['findings'] = risk_data.get('findings', [])
             
             # Add to history & persist
             self.scan_history.append({
@@ -393,6 +450,13 @@ class ScanOrchestrator:
                 'threat_intel', _d, threat_intel_lookup, _d
             )
 
+        # Passive domain intelligence (RDAP registry + certificate transparency)
+        if passive_domain_recon:
+            _d = domain
+            modules['domain_intel'] = lambda: self._cached_call(
+                'domain_intel', _d, passive_domain_recon, _d
+            )
+
         # Metadata Extraction from public files
         if config.enable_metadata_extractor and metadata_extractor:
             _d = domain
@@ -500,8 +564,23 @@ class ScanOrchestrator:
         
         return modules
 
+    def _run_takeover_with_ct(self, domain: str) -> Dict[str, Any]:
+        """Run the takeover scan with passively discovered subdomains as seeds."""
+        seeds: list = []
+        if crt_sh_subdomains:
+            try:
+                seeds = crt_sh_subdomains(domain).get("subdomains", [])
+            except Exception as exc:
+                logger.warning(f"[TAKEOVER] Could not seed from CT logs: {exc}")
+        out = subdomain_takeover_scanner(domain, seeds)
+        if isinstance(out, dict):
+            out.setdefault("seeded_subdomains", len(seeds))
+        return out
+
     def _cached_call(self, module_name: str, target: str, func, *args, **kwargs):
-        """Call function with caching"""
+        """Call function with caching (bypassed when the run requests live data)."""
+        if not self._use_cache:
+            return func(*args, **kwargs)
         cached = self.cache.get(module_name, target)
         if cached is not None:
             return cached
@@ -603,7 +682,7 @@ class ScanOrchestrator:
             logger.error(f"[RISK CALCULATION ERROR] {result['factors'][0]}")
         return result
     
-    def run_full_scan(self, domain: str, api_keys: Dict[str, str] = None, progress_callback=None) -> Dict[str, Any]:
+    def run_full_scan(self, domain: str, api_keys: Dict[str, str] = None, progress_callback=None, module_callback=None) -> Dict[str, Any]:
         """Execute complete OSINT scan with all modules
         
         Args:
@@ -650,7 +729,8 @@ class ScanOrchestrator:
                 modules,
                 max_workers=self.config.scan.max_threads,
                 timeout_per_module=self.config.scan.timeout_per_module,
-                retry_count=self.config.api.retry_attempts
+                retry_count=self.config.api.retry_attempts,
+                module_callback=module_callback
             )
             
             self.scan_results = module_results
@@ -706,6 +786,7 @@ class ScanOrchestrator:
             logger.info("[ANALYSIS] Calculating risk score...")
             risk_data = self.calculate_risk_score(results)
             results['risk_score'] = risk_data
+            results['findings'] = risk_data.get('findings', [])
             
             # Generate PDF report (optional if matplotlib/reportlab installed)
             if generate_premium_report:

@@ -1,153 +1,279 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>IntelCore OSINT v2.0 — Threat Intelligence Console</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <title>IntelCore OSINT — Threat &amp; Attack Surface Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/console.css?v=5">
+  <link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
+  <link rel="stylesheet" href="/static/css/console.css?v=9">
 </head>
 <body>
-<div class="app-shell">
+<div class="mobile-backdrop" id="mobileBackdrop" onclick="closeMobileDrawer()"></div>
 
-  <!-- Left Collapsible Sidebar -->
+<div class="app-shell">
+  <!-- Collapsible Navigation Sidebar -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
       <div class="brand-left">
-        <div class="brand-mark">IC</div>
-        <span class="brand-name hide-collapsed">IntelCore OSINT</span>
-        <span class="brand-ver hide-collapsed">v2.0</span>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+        </div>
+        <div class="brand-text hide-collapsed">
+          <span class="brand-name"><span class="grad-text">Intel</span>Core</span>
+          <span class="brand-sub">OSINT Console v2</span>
+        </div>
       </div>
-      <button class="icon-btn" id="sidebarToggle" title="Toggle Sidebar" onclick="toggleSidebar()">⇄</button>
+      <button class="icon-btn" id="sidebarToggle" title="Collapse Sidebar" aria-label="Collapse Sidebar" onclick="toggleSidebar()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
     </div>
 
     <nav class="sidebar-nav">
-      <div class="nav-section-label">Workspace</div>
+      <div class="nav-section-label hide-collapsed">Investigations</div>
       <div class="nav-item active" data-module="workbench" onclick="switchModule('workbench')">
         <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          <span class="hide-collapsed">Workbench</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="hide-collapsed">Host Dossier</span>
         </div>
-        <span class="nav-badge hide-collapsed" id="badgeWorkbench">2</span>
+        <span class="nav-badge hide-collapsed" id="badgeWorkbench">1</span>
       </div>
       <div class="nav-item" data-module="quick" onclick="switchModule('quick')">
         <div class="nav-item-left">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span class="hide-collapsed">OSINT Modules</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span class="hide-collapsed">OSINT Matrix</span>
         </div>
+        <span class="nav-badge hide-collapsed">22</span>
       </div>
+
+      <div class="nav-section-label hide-collapsed">Archive &amp; Engine</div>
       <div class="nav-item" data-module="history" onclick="switchModule('history')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
           <span class="hide-collapsed">History &amp; Exports</span>
         </div>
+        <span class="nav-badge hide-collapsed" id="badgeHistory">0</span>
       </div>
       <div class="nav-item" data-module="sources" onclick="switchModule('sources')">
         <div class="nav-item-left">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-          <span class="hide-collapsed">System &amp; Sources</span>
+          <span class="hide-collapsed">Sources &amp; Cache</span>
         </div>
       </div>
+
+      <div class="nav-section-label hide-collapsed">Recent Targets</div>
+      <div class="recent-sidebar-list hide-collapsed" id="sidebarRecentTargets"></div>
     </nav>
 
-    <div class="analyst-block">
-      <div class="avatar">KJ</div>
-      <div class="analyst-meta hide-collapsed">
-        <div class="analyst-name">K. Joshi</div>
-        <div class="analyst-role"><span class="status-dot" id="hdrDot"></span><span id="hdrStatus">Online</span></div>
+    <div class="sidebar-footer">
+      <div class="status-pill" id="sidebarHealthPill">
+        <span class="pulse-dot" id="hdrDot"></span>
+        <span class="hide-collapsed" id="hdrStatus">Connecting…</span>
       </div>
+      <div class="sidebar-clock hide-collapsed mono" id="liveClock">—</div>
     </div>
   </aside>
 
-  <!-- Main Workspace Column -->
+  <!-- Main Workspace -->
   <div class="main-col">
-    <!-- Top Utility Header (48px) -->
+    <!-- Sleek Shodan-Style Search Header -->
     <header class="top-header">
       <div class="header-left">
-        <button class="icon-btn mobile-menu-btn" onclick="toggleMobileDrawer()">☰</button>
+        <button class="icon-btn mobile-menu-btn" aria-label="Open menu" onclick="toggleMobileDrawer()">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
         <div class="breadcrumb" id="breadcrumb">
-          <span>Workspace</span><span>/</span><span class="current">Workbench</span>
+          <span>Investigations</span><span class="sep">/</span><span class="current">Host Dossier</span>
         </div>
       </div>
       <div class="header-right">
-        <button class="cmd-trigger" onclick="openCmdPalette()">
-          <span>Search...</span>
-          <span class="kbd">⌘K</span>
+        <button class="cmd-trigger" onclick="openCmdPalette()" title="Quick Jump & Target Search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="hide-sm">Search / Pivot</span>
+          <span class="kbd">Ctrl+K</span>
         </button>
-        <button class="btn" onclick="exportActiveTabJson()">Export JSON</button>
+        <button class="icon-btn theme-btn" id="themeToggleBtn" onclick="toggleTheme()" title="Toggle Dark / Light Console Theme" aria-label="Toggle Theme">
+          <svg id="themeIconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg id="themeIconMoon" style="display:none" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="btn btn-outline btn-sm hide-sm" onclick="openReportPreview()">Report Brief</button>
       </div>
     </header>
 
-    <!-- Viewport -->
     <main class="viewport">
-      <!-- 1. Workbench -->
+      <!-- 1. Workbench: Shodan / Censys Search + Host Dossier -->
       <section class="module-view active" id="view-workbench">
         <div class="tab-strip">
           <div class="tab-list" id="wbTabList"></div>
         </div>
 
-        <div class="query-bar">
-          <div class="input-icon-wrap">
-            <span class="in-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
-            <input class="input mono" id="wbTargetInput" placeholder="Enter domain, IPv4, or ASN (e.g. example.com, AS13335)" />
-            <button class="in-clear" title="Clear" onclick="document.getElementById('wbTargetInput').value='';document.getElementById('wbTargetInput').focus();">×</button>
+        <div class="scroll-pane" id="workbenchScroll">
+          <!-- Unified Search & Recon Command Bar -->
+          <div class="search-deck" id="commandDeck">
+            <div class="deck-glow" aria-hidden="true"></div>
+            <div class="search-row">
+              <div class="input-icon-wrap">
+                <span class="in-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </span>
+                <input class="deck-input mono" id="wbTargetInput" placeholder="Search domain, IPv4, ASN (AS13335), email, phone (+1...), or username…" oninput="onTargetInputChange(this.value)" onkeydown="if(event.key==='Enter') runActiveTabScan()" />
+                <span class="entity-pill mono" id="wbEntityBadge">DOMAIN</span>
+                <button class="in-clear" title="Clear target" onclick="document.getElementById('wbTargetInput').value='';onTargetInputChange('');document.getElementById('wbTargetInput').focus();">×</button>
+              </div>
+
+              <select class="deck-select" id="wbModuleSelect" aria-label="Investigation Profile" onchange="onModuleSelectChange(this.value)">
+                <optgroup label="Reconnaissance Profiles">
+                  <option value="all">All Probes + All Tool Methods (wrapper)</option>
+                  <option value="auto">Auto Investigate - detects the target type and plans</option>
+                  <option value="full_free">Full Host Dossier (16 Modules)</option>
+                  <option value="deep_ports">Deep Recon + Ports &amp; WAF (17)</option>
+                  <option value="custom">Custom Selected Modules</option>
+                </optgroup>
+                <optgroup label="Domain, DNS &amp; Network">
+                  <option value="dns_enum">DNS Records &amp; Subdomains</option>
+                  <option value="dns_security">DNS &amp; Mail Security (SPF/DMARC)</option>
+                  <option value="certificate">SSL/TLS &amp; CT Transparency</option>
+                  <option value="whois">WHOIS / RDAP Ownership</option>
+                  <option value="takeover">Subdomain Takeover Audit</option>
+                  <option value="bgp">BGP &amp; ASN Mapping</option>
+                  <option value="ip_intel">IP Geolocation &amp; ASN</option>
+                  <option value="ports">Top 18 TCP Ports Scan</option>
+                  <option value="waf">WAF Fingerprinting</option>
+                </optgroup>
+                <optgroup label="Cloud, Web &amp; Code">
+                  <option value="cloud">Cloud Buckets (S3 / Azure / GCS)</option>
+                  <option value="github">GitHub &amp; /.git Exposure</option>
+                  <option value="js">JS API Endpoints &amp; Secrets</option>
+                  <option value="http_headers">HTTP Security Headers</option>
+                  <option value="technology">Technology Fingerprinting</option>
+                  <option value="wayback">Wayback Machine Archive</option>
+                  <option value="metadata">Document &amp; EXIF Metadata</option>
+                  <option value="dorking">Google &amp; Shodan Dorks</option>
+                </optgroup>
+                <optgroup label="Threat, Identity &amp; Leaks">
+                  <option value="threat_intel">Threat Intel (DNSBL / OTX / URLhaus)</option>
+                  <option value="email">Email Profile &amp; Breaches</option>
+                  <option value="phone">Phone Number &amp; Carrier</option>
+                  <option value="username">Username Social Enumeration</option>
+                  <option value="leaks">Public Breach &amp; Paste Check</option>
+                </optgroup>
+              </select>
+
+              <button class="btn deck-cfg-btn" id="wbModulePickerBtn" onclick="toggleModulePicker()" title="Customize modules for this scan">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+                <span>Modules</span>
+              </button>
+
+              <button class="btn btn-primary" id="wbRunBtn" onclick="runActiveTabScan()">
+                <span id="wbRunBtnLabel">Investigate</span>
+              </button>
+              <button class="btn btn-danger" id="wbStopBtn" onclick="cancelActiveTabScan()" style="display:none">
+                Stop
+              </button>
+            </div>
+
+            <!-- Sample Queries & External Pivots Row -->
+            <div class="deck-meta-row">
+              <div class="quick-chips">
+                <span class="chips-lbl">Samples:</span>
+                <button class="deck-chip" onclick="useQuickTarget('nmap.org','full_free')">nmap.org</button>
+                <button class="deck-chip" onclick="useQuickTarget('1.1.1.1','ip_intel')">1.1.1.1</button>
+                <button class="deck-chip" onclick="useQuickTarget('AS13335','bgp')">AS13335</button>
+                <button class="deck-chip" onclick="useQuickTarget('security@nmap.org','email')">Email</button>
+                <button class="deck-chip" onclick="useQuickTarget('+14155552671','phone')">Phone</button>
+              </div>
+              <div class="pivot-bar" id="wbExternalPivots"></div>
+            </div>
+
+            <!-- Custom Module Selector Drawer -->
+            <div class="module-picker-drawer" id="wbModulePicker" style="display:none"></div>
+
+            <!-- Live Progress & Module Telemetry -->
+            <div class="telemetry-box" id="wbTelemetryBox">
+              <div class="progress-track"><div class="progress-fill" id="wbProgressBar"></div></div>
+              <div class="live-telemetry">
+                <span id="wbTelemetryMsg" class="mono">Ready — enter a target to investigate.</span>
+                <div class="telemetry-right">
+                  <span id="wbTelemetryPct" class="mono pct-pill">0%</span>
+                  <button class="btn deck-ghost-btn btn-xs" id="toggleFeedBtn" onclick="toggleLiveFeed()" style="display:none">Telemetry Feed</button>
+                </div>
+              </div>
+              <div class="live-module-grid" id="wbModuleGrid" style="display:none"></div>
+              <div class="live-feed-terminal" id="wbLiveFeed" style="display:none"></div>
+            </div>
           </div>
-          <select class="select" id="wbModuleSelect">
-            <option value="bgp">BGP &amp; ASN Intelligence</option>
-            <option value="dns_security">DNS Security Audit</option>
-            <option value="cloud">Cloud Bucket Enum</option>
-            <option value="github">GitHub &amp; .git Recon</option>
-            <option value="js">JS &amp; API Endpoints</option>
-            <option value="takeover">Subdomain Takeover</option>
-            <option value="threat_intel">Threat Intelligence</option>
-            <option value="full_free">Full Recon (Free OSINT)</option>
-          </select>
-          <button class="btn btn-primary" id="wbRunBtn" onclick="runActiveTabScan()">▶ Run Analysis</button>
+
+          <!-- 3 Streamlined Investigation Modes -->
+          <div class="mode-bar">
+            <div class="mode-tabs">
+              <button class="mode-btn active" data-sub="dossier" onclick="switchSubTab('dossier')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="14" y2="13"/></svg>
+                Host &amp; Entity Dossier
+                <span class="sub-cnt" id="cntFindings">0</span>
+              </button>
+              <button class="mode-btn" data-sub="graph" onclick="switchSubTab('graph')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                Interactive Graph
+                <span class="sub-cnt" id="cntGraph">0</span>
+              </button>
+              <button class="mode-btn" data-sub="history" onclick="switchSubTab('history')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                Compare &amp; JSON
+                <span class="sub-cnt" id="cntHistory">0</span>
+              </button>
+            </div>
+            <div class="export-group" id="dossierExports">
+              <button class="btn btn-outline btn-xs" onclick="openReportPreview()">Brief</button>
+              <button class="btn btn-outline btn-xs" onclick="exportActiveTab('json')">JSON</button>
+              <button class="btn btn-outline btn-xs" onclick="exportActiveTab('md')">MD</button>
+              <button class="btn btn-outline btn-xs" onclick="exportActiveTab('csv')">CSV</button>
+              <button class="btn btn-outline btn-xs" onclick="exportActiveTab('sarif')">SARIF</button>
+              <button class="btn btn-outline btn-xs" onclick="exportActiveTab('graph')">HTML Graph</button>
+            </div>
+          </div>
+
+          <div id="wbSubContent"></div>
         </div>
-
-        <div class="progress-track"><div class="progress-fill" id="wbProgressBar"></div></div>
-        <div class="live-telemetry">
-          <span id="wbTelemetryMsg" class="mono">Ready — enter a target and click Run Analysis.</span>
-          <span id="wbTelemetryPct" class="mono" style="color:var(--sev-safe);">0%</span>
-        </div>
-
-        <!-- 5-Column Target Summary Card -->
-        <div class="summary-strip" id="wbSummaryStrip"></div>
-
-        <!-- 4 Sub-Tabs -->
-        <div class="subtab-bar">
-          <button class="subtab-btn active" data-sub="risk" onclick="switchSubTab('risk')">Risk Factors</button>
-          <button class="subtab-btn" data-sub="graph" onclick="switchSubTab('graph')">Entity Graph</button>
-          <button class="subtab-btn" data-sub="json" onclick="switchSubTab('json')">JSON Inspector</button>
-          <button class="subtab-btn" data-sub="history" onclick="switchSubTab('history')">History</button>
-        </div>
-
-        <div class="scroll-pane" id="wbSubContent"></div>
       </section>
 
-      <!-- 2. OSINT Modules -->
+      <!-- 2. OSINT Matrix -->
       <section class="module-view" id="view-quick"><div class="scroll-pane" id="quickPane"></div></section>
       <!-- 3. History & Exports -->
       <section class="module-view" id="view-history"><div class="scroll-pane" id="historyPane"></div></section>
-      <!-- 4. System & Sources -->
+      <!-- 4. Sources & Cache -->
       <section class="module-view" id="view-sources"><div class="scroll-pane" id="sourcesPane"></div></section>
     </main>
   </div>
 </div>
 
-<!-- Command Palette Modal (⌘K) -->
+<!-- Command Palette Modal -->
 <div class="modal-backdrop" id="cmdModal" onclick="if(event.target===this)closeCmdPalette()">
   <div class="modal-box">
-    <input class="cmd-input" id="cmdInput" placeholder="Jump to view, switch tab, or type a domain to scan..." oninput="renderCmdItems()" />
+    <input class="cmd-input" id="cmdInput" placeholder="Jump to view, switch target, or type domain/IP/email to investigate…" oninput="renderCmdItems()" />
     <div class="cmd-list" id="cmdList"></div>
+  </div>
+</div>
+
+<!-- Executive Report Preview Modal -->
+<div class="modal-backdrop" id="reportModal" onclick="if(event.target===this)closeReportPreview()">
+  <div class="modal-box modal-lg">
+    <div class="panel-header">
+      <span class="panel-title">Executive Intelligence Brief</span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn btn-outline btn-xs" onclick="copyReportMarkdown()">Copy Markdown</button>
+        <button class="btn btn-primary btn-xs" onclick="exportActiveTab('md')">Download .md</button>
+        <button class="icon-btn" onclick="closeReportPreview()">×</button>
+      </div>
+    </div>
+    <pre class="report-pre mono" id="reportPreviewBody">Loading executive brief…</pre>
   </div>
 </div>
 
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=5"></script>
+<script src="/static/js/console.js?v=9"></script>
 </body>
 </html>

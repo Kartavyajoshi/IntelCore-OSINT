@@ -82,13 +82,12 @@ def _get_snapshots(url: str, limit: int = 100) -> List[Dict[str, Any]]:
         # Use Wayback Machine CDX API
         cdx_url = "https://web.archive.org/cdx/search/cdx"
         params = {
-            'url': domain + '*',
+            'url': f"{domain}/*",
             'output': 'json',
-            'collapse': 'statuscode',
-            'matchType': 'prefix',
-            'sort': 'timestamp',
+            'fl': 'original,timestamp,mimetype,statuscode,length',
+            'collapse': 'timestamp:6',
             'limit': limit,
-            'filter': '=statuscode:200'
+            'filter': 'statuscode:200'
         }
         
         response = requests.get(cdx_url, params=params, timeout=20)
@@ -187,11 +186,12 @@ def _get_discovered_urls(target: str) -> Dict[str, Any]:
         # Use Wayback CDX to discover URLs
         cdx_url = "https://web.archive.org/cdx/search/cdx"
         params = {
-            'url': domain + '*',
+            'url': f"{domain}/*",
             'output': 'json',
+            'fl': 'original',
             'collapse': 'urlkey',
             'limit': 50,
-            'filter': '=statuscode:200'
+            'filter': 'statuscode:200'
         }
         
         response = requests.get(cdx_url, params=params, timeout=20)

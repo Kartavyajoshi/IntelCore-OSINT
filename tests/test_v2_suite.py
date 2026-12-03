@@ -64,7 +64,13 @@ def test_github_osint_scan_mocked():
             resp.text = ""
         elif "/orgs/" in url:
             resp.status_code = 200
-            resp.json.return_value = {"login": "example", "name": "Example Inc", "public_repos": 5}
+            # A real org match must reference the domain; the previous version of
+            # the scanner accepted any same-named org, which mis-attributed
+            # unrelated organisations.
+            resp.json.return_value = {
+                "login": "example", "name": "Example Inc", "public_repos": 5,
+                "blog": "https://example.com",
+            }
         elif "/search/repositories" in url:
             resp.status_code = 200
             resp.json.return_value = {
@@ -222,8 +228,11 @@ def test_cli_parser_and_web_app():
     health = client.get("/api/health").get_json()
     assert health["status"] == "ok"
     sources = client.get("/api/sources").get_json()
-    assert len(sources["sources"]) == 8
+    assert len(sources["sources"]) == 10
     assert all(s["status"] == "ONLINE" for s in sources["sources"])
+    # Keyed feeds are reported individually; absence of a key is surfaced rather
+    # than silently producing a "clean" verdict.
+    assert any(f["status"] in ("CONFIGURED", "NO KEY") for f in sources["feeds"])
     assert client.post("/api/scan", json={}).status_code == 400
     assert client.get("/api/scan/nonexistent").status_code == 404
     assert client.get("/api/history/999999").status_code == 404
