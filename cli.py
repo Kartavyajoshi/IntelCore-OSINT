@@ -23,7 +23,7 @@ MODULE_NAMES = [
     "github", "cloud", "js", "bgp", "dns_security", "takeover", "threat_intel",
     "dns_enum", "whois", "certificate", "http_headers", "technology", "ip_intel",
     "wayback", "dorking", "email", "phone", "username", "leaks", "waf", "ports",
-    "metadata", "domain_intel",
+    "metadata", "domain_intel", "knowledge",
 ]
 
 
@@ -41,6 +41,7 @@ def _run_module(module_name: str, target: str) -> Dict:
     from http_headers_analysis import http_headers_analysis
     from ip_intelligence_free import ip_intelligence_free
     from js_endpoint_scanner import js_endpoint_scanner
+    from knowledge_sources import gather_knowledge_sources
     from metadata_extractor import metadata_extractor
     from network_scanner_free import network_scanner_free
     from phone_osint_platform import phone_osint_platform
@@ -81,6 +82,7 @@ def _run_module(module_name: str, target: str) -> Dict:
         ),
         "metadata": lambda: metadata_extractor(target),
         "domain_intel": lambda: passive_domain_recon(target),
+        "knowledge": lambda: gather_knowledge_sources(target),
     }
     if module_name not in registry:
         raise ValueError(f"Unknown module '{module_name}'. Available: {', '.join(sorted(registry))}")

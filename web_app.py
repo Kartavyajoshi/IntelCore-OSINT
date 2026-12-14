@@ -1,8 +1,12 @@
 """Flask Web Dashboard & REST API for IntelCore-OSINT v2."""
 
+import copy
+import datetime
 import os
+import re
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict
@@ -28,11 +32,50 @@ _JOBS: Dict[str, Dict[str, Any]] = {}
 _ORCHESTRATORS: Dict[str, Any] = {}
 _JOBS_LOCK = threading.Lock()
 _EXPORT_DIR = Path("reports") / "web_exports"
+_MAX_JOBS = 100
+
+
+def _safe_slug(value: Any, default: str = "scan") -> str:
+    """Sanitize an arbitrary target string into a safe single-segment filename stem."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or default)).strip("._")
+    return cleaned[:100] or default
+
+
+def _prune_jobs_locked() -> None:
+    """Keep the in-memory job table bounded by evicting oldest completed jobs."""
+    if len(_JOBS) <= _MAX_JOBS:
+        return
+    removable = [jid for jid, job in _JOBS.items() if job.get("status") != "running"]
+    excess = len(_JOBS) - _MAX_JOBS
+    for jid in removable[:excess]:
+        _JOBS.pop(jid, None)
+        _ORCHESTRATORS.pop(jid, None)
+
+
+def _wrap_db_scan(scan: Dict[str, Any]) -> Dict[str, Any]:
+    """Reconstruct a normalized scan results payload from a database row."""
+    from calculate_risk import calculate_risk_score
+
+    modules = scan.get("modules") or {}
+    wrapped: Dict[str, Any] = {
+        "target": scan.get("target", ""),
+        "timestamp": scan.get("timestamp", ""),
+        "scan_status": scan.get("status", "completed"),
+        "duration": scan.get("duration"),
+        "modules_completed": scan.get("modules_completed") or len(modules),
+        "modules_total": scan.get("modules_total") or len(modules),
+    }
+    wrapped.update(modules)
+    if "risk_score" not in wrapped:
+        wrapped["risk_score"] = calculate_risk_score(wrapped)
+    if "findings" not in wrapped and isinstance(wrapped.get("risk_score"), dict):
+        wrapped["findings"] = wrapped["risk_score"].get("findings", [])
+    return wrapped
 
 
 def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) -> None:
-    import datetime
     from scan_orchestrator import ScanOrchestrator
+    started_at = time.monotonic()
     orch = ScanOrchestrator()
     with _JOBS_LOCK:
         _ORCHESTRATORS[job_id] = orch
@@ -40,7 +83,6 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
     def _on_module_event(ev: Dict[str, Any]) -> None:
         mod = ev.get("module", "core")
         status = ev.get("status", "running")
-        completed = int(ev.get("completed", 0))
         total = int(ev.get("total", 0))
         duration = ev.get("duration")
         ts = datetime.datetime.now().strftime("%H:%M:%S")
@@ -54,13 +96,14 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
                 "duration": duration,
                 "error": ev.get("error"),
             }
-            if total > 0:
-                job["total_modules"] = total
-            if completed > job.get("completed_modules", 0):
-                job["completed_modules"] = completed
-            if total > 0:
+            done_count = sum(1 for m in mods.values() if m.get("status") != "running")
+            effective_total = max(job.get("total_modules", 0), len(mods), total)
+            if effective_total > 0:
+                job["total_modules"] = effective_total
+            job["completed_modules"] = done_count
+            if effective_total > 0:
                 # Start at 5%, scale completed modules up to 96% until finalized
-                job["progress"] = min(96, max(5, int((job["completed_modules"] / total) * 95)))
+                job["progress"] = min(96, max(5, int((done_count / effective_total) * 95)))
             if status == "running":
                 job["current_module"] = mod
             else:
@@ -89,11 +132,24 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
             results["auto_plan"] = outcome.get("plan")
             results["actions"] = outcome.get("actions") or []
             if outcome.get("scan_status") == "rejected":
+                err_msg = outcome.get("error") or "Target rejected by autonomous planner"
+                ts = datetime.datetime.now().strftime("%H:%M:%S")
                 with _JOBS_LOCK:
                     _JOBS[job_id]["status"] = "failed"
                     _JOBS[job_id]["progress"] = 100
-                    _JOBS[job_id]["error"] = outcome.get("error")
+                    _JOBS[job_id]["error"] = err_msg
+                    _JOBS[job_id].setdefault("events", []).append({
+                        "ts": ts,
+                        "module": "auto",
+                        "status": "failed",
+                        "message": f"[{ts}] ! {err_msg}",
+                    })
+                    _ORCHESTRATORS.pop(job_id, None)
                 return
+            results.setdefault("timestamp", datetime.datetime.now().isoformat())
+            results.setdefault("scan_status", "completed")
+            results["duration"] = round(time.monotonic() - started_at, 2)
+            get_database().save_scan(results)
         elif mode == "all":
             from wrapper import _run_quiet, run_wrapper
 
@@ -104,7 +160,9 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
             report = _run_quiet(lambda: run_wrapper(target, profile="full", include_external=True))
             results = dict(report.get("results") or {})
             results["target"] = target
+            results.setdefault("timestamp", datetime.datetime.now().isoformat())
             results["scan_status"] = "completed"
+            results["duration"] = round(time.monotonic() - started_at, 2)
             results["findings"] = report.get("findings") or []
             results["risk_score"] = {
                 "score": report["summary"]["risk_score"],
@@ -122,6 +180,7 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
                 "tool_inventory": report.get("tool_inventory"),
                 "warnings": report.get("warnings"),
             }
+            get_database().save_scan(results)
         else:
             results = (
                 orch.run_free_osint_scan(
@@ -149,10 +208,17 @@ def _run_scan_job(job_id: str, target: str, mode: str, selected_modules=None) ->
             })
             _ORCHESTRATORS.pop(job_id, None)
     except Exception as exc:
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
         with _JOBS_LOCK:
             _JOBS[job_id]["status"] = "failed"
             _JOBS[job_id]["progress"] = 100
             _JOBS[job_id]["error"] = str(exc)
+            _JOBS[job_id].setdefault("events", []).append({
+                "ts": ts,
+                "module": "core",
+                "status": "failed",
+                "message": f"[{ts}] ! Scan failed: {exc}",
+            })
             _ORCHESTRATORS.pop(job_id, None)
 
 
@@ -204,7 +270,29 @@ def sources_status():
         {"id": env, "name": label, "status": "CONFIGURED" if os.getenv(env) else "NO KEY"}
         for env, label in keyed_feeds.items()
     ]
-    return jsonify({"sources": out, "feeds": feeds})
+    knowledge_sources = [
+        {"id": "internetdb", "name": "Shodan InternetDB", "scope": "IP / Passive Ports & CVEs", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "ripestat", "name": "RIPEstat (BGP / RPKI / Abuse)", "scope": "IP / ASN Routing & ROA", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "greynoise", "name": "GreyNoise Community", "scope": "IP Scanner / RIOT Classification", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "dshield", "name": "SANS ISC DShield", "scope": "IP Attack Reports & Threat Feeds", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "peeringdb", "name": "PeeringDB Network Registry", "scope": "ASN Network Type & Policy", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "tor_dnsel", "name": "Tor Project DNSEL", "scope": "IPv4 Active Tor Exit Relays", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "crt_sh", "name": "crt.sh + CertSpotter CT Logs", "scope": "Domain Certificate Transparency", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "rdap", "name": "RDAP Registry Lookup", "scope": "Domain / IP Ownership & Dates", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "cymru", "name": "Team Cymru IP-to-ASN", "scope": "IP / BGP Origin ASN", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "wayback", "name": "Internet Archive Wayback", "scope": "Historical URLs & Snapshots", "auth": "Zero-Key", "status": "ONLINE"},
+    ]
+    return jsonify({"sources": out, "feeds": feeds, "knowledge_sources": knowledge_sources})
+
+
+@app.route("/api/stats")
+def platform_stats():
+    from cache_manager import get_cache_manager
+
+    return jsonify({
+        "database": get_database().get_statistics(),
+        "cache": get_cache_manager().get_stats(),
+    })
 
 
 @app.route("/api/history")
@@ -218,35 +306,32 @@ def history_detail(scan_id: int):
     scan = get_database().get_scan_by_id(scan_id)
     if not scan:
         return jsonify({"error": "Scan not found"}), 404
-    modules = scan.get("modules") or {}
-    from calculate_risk import calculate_risk_score
-    wrapped: Dict[str, Any] = {
-        "target": scan.get("target", ""),
-        "timestamp": scan.get("timestamp", ""),
-        "scan_status": scan.get("status", "completed"),
-        "modules_completed": scan.get("modules_completed") or len(modules),
-        "modules_total": scan.get("modules_total") or len(modules),
-    }
-    wrapped.update(modules)
-    if "risk_score" not in wrapped:
-        wrapped["risk_score"] = calculate_risk_score(wrapped)
+    wrapped = _wrap_db_scan(scan)
     graph = build_entity_graph(wrapped)
     return jsonify({"scan": scan, "results": wrapped, "graph": graph})
+
+
+@app.route("/api/history/<int:scan_id>", methods=["DELETE"])
+def history_delete(scan_id: int):
+    if not get_database().delete_scan(scan_id):
+        return jsonify({"error": "Scan not found"}), 404
+    return jsonify({"status": "deleted", "id": scan_id})
+
+
+@app.route("/api/history/<int:scan_id>/export/<fmt>")
+def export_history_scan(scan_id: int, fmt: str):
+    scan = get_database().get_scan_by_id(scan_id)
+    if not scan:
+        return jsonify({"error": "Scan not found"}), 404
+    wrapped = _wrap_db_scan(scan)
+    return _send_export(wrapped, f"scan{scan_id}", fmt)
 
 
 @app.route("/api/cache/clear", methods=["POST"])
 def clear_cache():
     from cache_manager import get_cache_manager
-    removed = 0
-    cache_dir = Path(get_cache_manager().cache_dir)
-    if cache_dir.exists():
-        for f in cache_dir.iterdir():
-            if f.is_file():
-                try:
-                    f.unlink()
-                    removed += 1
-                except Exception:
-                    pass
+
+    removed = get_cache_manager().clear()
     return jsonify({"status": "ok", "cleared": removed})
 
 
@@ -281,6 +366,7 @@ def run_single_module():
         "ports": "port_scan",
         "waf": "waf_detection",
         "domain_intel": "domain_intel",
+        "knowledge": "knowledge_sources",
     }
     wrapped = {
         "target": target,
@@ -291,16 +377,17 @@ def run_single_module():
         key_map.get(module_name, module_name): data,
     }
     from calculate_risk import calculate_risk_score
-    import datetime
     wrapped["timestamp"] = datetime.datetime.now().isoformat()
+    risk_info = calculate_risk_score(wrapped)
+    wrapped["findings"] = risk_info.get("findings", [])
     if isinstance(data, dict) and isinstance(data.get("risk_score"), (int, float)):
         wrapped["risk_score"] = {
             "score": int(data["risk_score"]),
             "level": data.get("risk_level", "LOW"),
-            "factors": [],
+            "factors": risk_info.get("factors", []),
         }
     else:
-        wrapped["risk_score"] = calculate_risk_score(wrapped)
+        wrapped["risk_score"] = risk_info
     get_database().save_scan(wrapped)
     job_id = uuid.uuid4().hex[:12]
     graph = build_entity_graph(wrapped)
@@ -313,6 +400,7 @@ def run_single_module():
             "results": wrapped,
             "graph": graph,
         }
+        _prune_jobs_locked()
     return jsonify({"job_id": job_id, "status": "completed", "results": wrapped, "graph": graph})
 
 
@@ -349,6 +437,7 @@ def start_scan():
             "modules": {},
             "events": [],
         }
+        _prune_jobs_locked()
 
     worker = threading.Thread(target=_run_scan_job, args=(job_id, target, mode, selected_modules), daemon=True)
     worker.start()
@@ -359,14 +448,14 @@ def start_scan():
 def get_scan_status(job_id: str):
     with _JOBS_LOCK:
         job = _JOBS.get(job_id)
-    if not job:
-        return jsonify({"error": "Job not found"}), 404
-    return jsonify(job)
+        if not job:
+            return jsonify({"error": "Job not found"}), 404
+        snapshot = copy.deepcopy(job)
+    return jsonify(snapshot)
 
 
 @app.route("/api/scan/<job_id>/cancel", methods=["POST"])
 def cancel_scan_job(job_id: str):
-    import datetime
     with _JOBS_LOCK:
         orch = _ORCHESTRATORS.get(job_id)
         job = _JOBS.get(job_id)
@@ -386,21 +475,14 @@ def cancel_scan_job(job_id: str):
     return jsonify({"status": "cancelled", "job_id": job_id})
 
 
-@app.route("/api/export/<job_id>/<fmt>")
-def export_job(job_id: str, fmt: str):
-    with _JOBS_LOCK:
-        job = _JOBS.get(job_id)
-    if not job or "results" not in job:
-        return jsonify({"error": "Completed scan results not found for job"}), 404
-
-    results = job["results"]
-    target = results.get("target", "scan").replace(":", "_")
+def _send_export(results: Dict[str, Any], suffix: str, fmt: str):
+    target = _safe_slug(results.get("target", "scan"))
     exporters = {
-        "json": (export_json, f"{target}_{job_id}.json"),
-        "md": (export_markdown, f"{target}_{job_id}.md"),
-        "csv": (export_csv, f"{target}_{job_id}.csv"),
-        "sarif": (export_sarif, f"{target}_{job_id}.sarif"),
-        "graph": (export_graph_html, f"{target}_{job_id}_graph.html"),
+        "json": (export_json, f"{target}_{suffix}.json"),
+        "md": (export_markdown, f"{target}_{suffix}.md"),
+        "csv": (export_csv, f"{target}_{suffix}.csv"),
+        "sarif": (export_sarif, f"{target}_{suffix}.sarif"),
+        "graph": (export_graph_html, f"{target}_{suffix}_graph.html"),
     }
     if fmt not in exporters:
         return jsonify({"error": f"Unsupported format '{fmt}'"}), 400
@@ -410,14 +492,24 @@ def export_job(job_id: str, fmt: str):
     return send_file(out_path.resolve(), as_attachment=True, download_name=filename)
 
 
+@app.route("/api/export/<job_id>/<fmt>")
+def export_job(job_id: str, fmt: str):
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        results = copy.deepcopy(job["results"]) if job and "results" in job else None
+    if results is None:
+        return jsonify({"error": "Completed scan results not found for job"}), 404
+    return _send_export(results, job_id, fmt)
+
+
 @app.route("/api/export/<job_id>/preview")
 def preview_job_report(job_id: str):
     with _JOBS_LOCK:
         job = _JOBS.get(job_id)
-    if not job or "results" not in job:
+        results = copy.deepcopy(job["results"]) if job and "results" in job else None
+    if results is None:
         return jsonify({"error": "Completed scan results not found for job"}), 404
-    results = job["results"]
-    target = results.get("target", "scan").replace(":", "_")
+    target = _safe_slug(results.get("target", "scan"))
     out_path = export_markdown(results, _EXPORT_DIR / f"{target}_{job_id}_preview.md")
     return jsonify({"markdown": out_path.read_text(encoding="utf-8")})
 
@@ -427,7 +519,7 @@ def preview_inline_report():
     results = request.get_json(silent=True) or {}
     if not results or not results.get("target"):
         return jsonify({"error": "Scan results payload required"}), 400
-    target = str(results.get("target", "scan")).replace(":", "_")
+    target = _safe_slug(results.get("target", "scan"))
     out_path = export_markdown(results, _EXPORT_DIR / f"{target}_inline_preview.md")
     return jsonify({"markdown": out_path.read_text(encoding="utf-8")})
 

@@ -182,6 +182,8 @@ _DOMAIN_MODULES: List[Dict[str, str]] = [
      "reason": "Historical snapshots and forgotten URLs"},
     {"id": "google_dorking", "label": "Google dork generation",
      "reason": "Ready-to-run searches for exposed documents"},
+    {"id": "knowledge_sources", "label": "Zero-key public knowledge sources",
+     "reason": "Passive ports/CVEs (InternetDB), RPKI/abuse (RIPEstat), GreyNoise, DShield & PeeringDB"},
 ]
 
 _IP_MODULES: List[Dict[str, str]] = [
@@ -191,6 +193,8 @@ _IP_MODULES: List[Dict[str, str]] = [
      "reason": "Announced prefix and allocation"},
     {"id": "threat_intel", "label": "Threat intelligence and DNSBLs",
      "reason": "Reputation with per-source verdicts"},
+    {"id": "knowledge", "label": "Zero-key public knowledge sources",
+     "reason": "InternetDB passive ports/CVEs, GreyNoise noise/RIOT, SANS DShield, RIPEstat RPKI"},
     {"id": "ports", "label": "Top TCP ports",
      "reason": "Exposed services on the address"},
     {"id": "waf", "label": "WAF detection",
@@ -232,8 +236,12 @@ def build_plan(profile: Dict[str, Any], deep: bool = False) -> Dict[str, Any]:
         skipped.append({"id": "domain_intel", "reason": "an IP has no registry or CT record of its own"})
         skipped.append({"id": "whois_extended", "reason": "domain registry data does not apply to an IP"})
     elif kind == "asn":
-        steps = [{"id": "bgp", "label": "ASN and prefix inventory",
-                  "reason": "ASN metadata and allocated prefixes", "requires_key": None}]
+        steps = [
+            {"id": "bgp", "label": "ASN and prefix inventory",
+             "reason": "ASN metadata and allocated prefixes", "requires_key": None},
+            {"id": "knowledge", "label": "RIPEstat & PeeringDB ASN profile",
+             "reason": "Abuse contact, peering policy, and network classification", "requires_key": None},
+        ]
         skipped.append({"id": "everything-else", "reason": "an ASN carries no host-level surface"})
     elif kind == "email":
         domain = profile.get("domain")

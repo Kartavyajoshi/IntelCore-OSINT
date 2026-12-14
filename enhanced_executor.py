@@ -55,7 +55,8 @@ class EnhancedExecutor:
                        args: tuple = (),
                        kwargs: dict = None,
                        retry_count: int = 2,
-                       module_callback: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, ModuleResult]:
+                       module_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+                       cancel_check: Optional[Callable[[], bool]] = None) -> Dict[str, ModuleResult]:
         """
         Execute multiple modules in parallel with timeout and retry
         
@@ -96,7 +97,8 @@ class EnhancedExecutor:
                     module_func,
                     args,
                     kwargs,
-                    retry_count
+                    retry_count,
+                    cancel_check,
                 )
                 futures[future] = module_name
             
@@ -140,6 +142,11 @@ class EnhancedExecutor:
                         "duration": 0.0,
                         "error": str(e),
                     })
+
+                if cancel_check and cancel_check():
+                    for pending in futures:
+                        pending.cancel()
+                    break
         
         self.total_duration = time.time() - self.start_time
         self._print_summary()
@@ -151,14 +158,22 @@ class EnhancedExecutor:
                              module_func: Callable,
                              args: tuple,
                              kwargs: dict,
-                             max_retries: int) -> ModuleResult:
+                             max_retries: int,
+                             cancel_check: Optional[Callable[[], bool]] = None) -> ModuleResult:
         """Execute module with timeout and retry logic"""
-        
-        for attempt in range(1, max_retries + 1):
+        attempts = max(1, max_retries)
+        for attempt in range(1, attempts + 1):
+            if cancel_check and cancel_check():
+                return ModuleResult(
+                    name=module_name,
+                    status=ModuleStatus.SKIPPED,
+                    error="Cancelled before execution",
+                    attempt=attempt,
+                )
             try:
                 start_time = time.time()
                 
-                logger.debug(f"[RUN] {module_name} (attempt {attempt}/{max_retries})")
+                logger.debug(f"[RUN] {module_name} (attempt {attempt}/{attempts})")
                 
                 # Execute with timeout
                 result_data = self._run_with_timeout(
@@ -179,9 +194,9 @@ class EnhancedExecutor:
                 )
             
             except TimeoutError:
-                logger.warning(f"[TIMEOUT] {module_name} (attempt {attempt}/{max_retries})")
+                logger.warning(f"[TIMEOUT] {module_name} (attempt {attempt}/{attempts})")
                 
-                if attempt == max_retries:
+                if attempt == attempts:
                     return ModuleResult(
                         name=module_name,
                         status=ModuleStatus.TIMEOUT,
@@ -190,9 +205,9 @@ class EnhancedExecutor:
                     )
             
             except Exception as e:
-                logger.error(f"[ERROR] {module_name}: {e} (attempt {attempt}/{max_retries})")
+                logger.error(f"[ERROR] {module_name}: {e} (attempt {attempt}/{attempts})")
                 
-                if attempt == max_retries:
+                if attempt == attempts:
                     return ModuleResult(
                         name=module_name,
                         status=ModuleStatus.FAILED,
@@ -200,6 +215,13 @@ class EnhancedExecutor:
                         attempt=attempt
                     )
                 
+                if cancel_check and cancel_check():
+                    return ModuleResult(
+                        name=module_name,
+                        status=ModuleStatus.SKIPPED,
+                        error="Cancelled during retry backoff",
+                        attempt=attempt,
+                    )
                 # Wait before retry
                 time.sleep(2 ** attempt)
         
@@ -278,7 +300,8 @@ def execute_parallel_modules(modules: Dict[str, Callable],
                             max_workers: int = 8,
                             timeout_per_module: int = 60,
                             retry_count: int = 2,
-                            module_callback: Optional[Callable[[Dict[str, Any]], None]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+                            module_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+                            cancel_check: Optional[Callable[[], bool]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Convenience function for parallel execution
     
@@ -291,7 +314,8 @@ def execute_parallel_modules(modules: Dict[str, Callable],
         args,
         kwargs,
         retry_count,
-        module_callback=module_callback
+        module_callback=module_callback,
+        cancel_check=cancel_check,
     )
     
     return executor.get_results(), executor.get_status_report()

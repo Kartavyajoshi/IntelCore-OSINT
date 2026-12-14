@@ -285,6 +285,48 @@ def build_findings(data: Dict[str, Any]) -> List[Dict[str, Any]]:
                  title=f"Credential exposed in breach data: {breach.get('email')}",
                  source="public_leak_checker")
 
+    # ── Zero-key public knowledge sources ────────────────────────────────────
+    ks = data.get("knowledge_sources") or {}
+    if isinstance(ks, dict) and ks:
+        cves = ks.get("cves") or []
+        if cves:
+            _add(findings, category="knowledge_sources", severity="HIGH", confidence="medium",
+                 title=f"Shodan InternetDB lists {len(cves)} CVE(s) on {ks.get('ip') or ks.get('target')}",
+                 detail=", ".join(str(c) for c in cves[:8]),
+                 evidence=[str(c) for c in cves[:8]],
+                 source="knowledge_sources:internetdb")
+        idb_tags = [str(t).lower() for t in (ks.get("tags") or [])]
+        if any(t in idb_tags for t in ("compromised", "malware", "doublepulsar", "self-signed")):
+            _add(findings, category="knowledge_sources", severity="HIGH", confidence="medium",
+                 title=f"InternetDB risk tag(s): {', '.join(idb_tags)}",
+                 detail=f"Passive ports: {', '.join(str(p) for p in (ks.get('passive_ports') or [])[:10])}",
+                 evidence=idb_tags,
+                 source="knowledge_sources:internetdb")
+        gn = ks.get("greynoise") or {}
+        if gn.get("classification") == "malicious":
+            _add(findings, category="knowledge_sources", severity="HIGH", confidence="high",
+                 title=f"GreyNoise classifies {ks.get('ip')} as malicious",
+                 detail=str(gn.get("name") or "Observed scanning/attack activity"),
+                 evidence=[gn.get("link")] if gn.get("link") else [],
+                 source="knowledge_sources:greynoise")
+        dshield = ks.get("dshield") or {}
+        if isinstance(dshield.get("attacks"), int) and dshield["attacks"] >= 100:
+            _add(findings, category="knowledge_sources", severity="MEDIUM", confidence="medium",
+                 title=f"SANS DShield reports {dshield['attacks']} attack source hit(s)",
+                 detail=f"Target count: {dshield.get('count', 0)}",
+                 source="knowledge_sources:dshield")
+        if ks.get("rpki_status") == "invalid":
+            _add(findings, category="knowledge_sources", severity="MEDIUM", confidence="high",
+                 title=f"Invalid RPKI ROA for {ks.get('asn') or 'origin ASN'}",
+                 detail="BGP prefix fails RPKI route origin validation.",
+                 source="knowledge_sources:ripestat")
+        tor_exit = ks.get("tor_exit") or {}
+        if tor_exit.get("is_tor_exit"):
+            _add(findings, category="knowledge_sources", severity="LOW", confidence="high",
+                 title=f"{ks.get('ip')} is an active Tor exit relay",
+                 detail="Traffic from this address may originate from anonymous Tor users.",
+                 source="knowledge_sources:tor_dnsel")
+
     # ── Identity targets: mailbox / phone / handle ───────────────────────────
     # For a person-centric target the interesting question is "what is exposed
     # about *this identity*", not the reputation of the mail provider it uses.

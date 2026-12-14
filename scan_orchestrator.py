@@ -1,7 +1,9 @@
 # scan_orchestrator.py - Orchestrates enhanced scanning with all modules
 import os
+import re
 import sys
 import json
+import time
 import datetime
 import traceback
 from pathlib import Path
@@ -135,6 +137,12 @@ except ImportError as e:
     passive_domain_recon = None
     crt_sh_subdomains = None
 
+try:
+    from knowledge_sources import gather_knowledge_sources
+except ImportError as e:
+    logger.warning(f"[WARN] knowledge_sources not available: {e}")
+    gather_knowledge_sources = None
+
 class ScanOrchestrator:
     """Orchestrates enhanced OSINT scans with robust error handling"""
     
@@ -196,6 +204,7 @@ class ScanOrchestrator:
         self._cancelled = False
         self._progress_callback = progress_callback
         self._use_cache = use_cache
+        started_at = time.monotonic()
         
         logger.info(f"\n{'='*80}")
         logger.info(f"[FREE OSINT SCAN] Starting for: {domain}")
@@ -276,6 +285,10 @@ class ScanOrchestrator:
                 free_modules['domain_intel'] = lambda: self._cached_call(
                     'domain_intel', domain, passive_domain_recon, domain
                 )
+            if gather_knowledge_sources and getattr(self.config.scan, 'enable_knowledge_sources', True):
+                free_modules['knowledge_sources'] = lambda: self._cached_call(
+                    'knowledge_sources', domain, gather_knowledge_sources, domain
+                )
             if selected_modules:
                 allowed = set(selected_modules)
                 if 'port_scan' in allowed:
@@ -304,7 +317,8 @@ class ScanOrchestrator:
                 max_workers=self.config.scan.max_threads,
                 timeout_per_module=self.config.scan.timeout_per_module,
                 retry_count=1,
-                module_callback=module_callback
+                module_callback=module_callback,
+                cancel_check=lambda: self._cancelled,
             )
             
             self.scan_results = module_results
@@ -332,6 +346,7 @@ class ScanOrchestrator:
                 'risk_score': risk_data['score'],
                 'risk_level': risk_data['level']
             })
+            results['duration'] = round(time.monotonic() - started_at, 2)
             results['scan_status'] = 'completed'
             self.db.save_scan(results)
             
@@ -455,6 +470,13 @@ class ScanOrchestrator:
             _d = domain
             modules['domain_intel'] = lambda: self._cached_call(
                 'domain_intel', _d, passive_domain_recon, _d
+            )
+
+        # Zero-key public knowledge sources (InternetDB, RIPEstat, GreyNoise, DShield, PeeringDB)
+        if gather_knowledge_sources and getattr(config, 'enable_knowledge_sources', True):
+            _d = domain
+            modules['knowledge_sources'] = lambda: self._cached_call(
+                'knowledge_sources', _d, gather_knowledge_sources, _d
             )
 
         # Metadata Extraction from public files
@@ -692,6 +714,7 @@ class ScanOrchestrator:
         """
         self._cancelled = False
         self._progress_callback = progress_callback
+        started_at = time.monotonic()
         
         logger.info(f"\n{'='*80}")
         logger.info(f"[START] ENHANCED OSINT SCAN FOR: {domain}")
@@ -730,7 +753,8 @@ class ScanOrchestrator:
                 max_workers=self.config.scan.max_threads,
                 timeout_per_module=self.config.scan.timeout_per_module,
                 retry_count=self.config.api.retry_attempts,
-                module_callback=module_callback
+                module_callback=module_callback,
+                cancel_check=lambda: self._cancelled,
             )
             
             self.scan_results = module_results
@@ -752,7 +776,9 @@ class ScanOrchestrator:
                     phase2_modules,
                     max_workers=min(self.config.scan.max_threads, 4),
                     timeout_per_module=self.config.scan.timeout_per_module * 2,
-                    retry_count=1
+                    retry_count=1,
+                    module_callback=module_callback,
+                    cancel_check=lambda: self._cancelled,
                 )
                 
                 self.scan_results.update(p2_results)
@@ -809,7 +835,8 @@ class ScanOrchestrator:
                 timestamp_str = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
                 dump_dir = self.config.report.report_dir
                 os.makedirs(dump_dir, exist_ok=True)
-                dump_filename = os.path.join(dump_dir, f"{domain}_{timestamp_str}_dump.json")
+                safe_domain = re.sub(r"[^A-Za-z0-9._-]+", "_", str(domain or "scan")).strip("._") or "scan"
+                dump_filename = os.path.join(dump_dir, f"{safe_domain}_{timestamp_str}_dump.json")
                 
                 with open(dump_filename, 'w') as f:
                     json.dump(results, f, indent=4, default=str)
@@ -818,7 +845,7 @@ class ScanOrchestrator:
                 logger.info(f"[OK] JSON dump saved: {dump_filename}")
 
                 # Save HTML report
-                html_filename = os.path.join(dump_dir, f"{domain}_{timestamp_str}_report.html")
+                html_filename = os.path.join(dump_dir, f"{safe_domain}_{timestamp_str}_report.html")
                 try:
                     from functions.html_report_generator import generate_html_report
                     html_content = generate_html_report(results)
@@ -830,6 +857,7 @@ class ScanOrchestrator:
             except Exception as e:
                 logger.error(f"[DUMP ERROR] {e}")
             
+            results['duration'] = round(time.monotonic() - started_at, 2)
             # Save to database
             self.db.save_scan(results)
             

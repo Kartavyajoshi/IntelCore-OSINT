@@ -1307,6 +1307,8 @@ svg { display: block; }
 
 /* ── Graph ─────────────────────────────────────────────────────────────── */
 .graph-wrap {
+  display: flex;
+  align-items: stretch;
   max-width: 1120px;
   margin: 0 auto;
   border: 1px solid var(--line);
@@ -1325,6 +1327,8 @@ svg { display: block; }
 }
 .graph-canvas-area {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: clamp(440px, 58vh, 560px);
@@ -1355,9 +1359,10 @@ svg { display: block; }
   background: var(--panel-2);
   padding: 14px;
   min-width: 0;
+  overflow-y: auto;
 }
 .node-drawer:empty { display: none; }
-.node-drawer.open { min-width: 250px; }
+.node-drawer.open { width: 280px; flex-shrink: 0; }
 .node-drawer h4 { font-size: 12px; margin-bottom: 10px; color: var(--fg); }
 .selNode, .selNode strong { color: var(--fg); }
 .graph-svg text { user-select: none; }
@@ -1502,6 +1507,7 @@ svg { display: block; }
   cursor: pointer;
 }
 .cmd-item:hover { background: var(--panel-2); color: var(--fg); }
+.cmd-item.selected,
 .cmd-item.cmdSelIdx { background: var(--panel-3); color: var(--fg); }
 .report-pre {
   margin: 0;
@@ -1795,6 +1801,34 @@ svg { display: block; }
   white-space: nowrap;
 }
 .triage-filter { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.triage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.triage-search { height: 28px; width: 210px; font-size: 11px; }
+.diff-details {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.diff-col-lbl {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--fg-mute);
+  margin-bottom: 4px;
+}
+.diff-list { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--fg-dim); }
 
 .triage-list { display: flex; flex-direction: column; gap: 8px; }
 .triage-card {
@@ -1982,6 +2016,9 @@ svg { display: block; }
   .hide-sm { display: none !important; }
   .scroll-pane { padding: 14px 14px 48px; }
   .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .graph-wrap { flex-direction: column; }
+  .node-drawer.open { width: 100%; border-left: none; border-top: 1px solid var(--line); }
+  .diff-details { grid-template-columns: minmax(0, 1fr); }
   .host-banner { flex-direction: column; align-items: flex-start; }
   .host-metrics-right { width: 100%; grid-auto-flow: row; }
 }

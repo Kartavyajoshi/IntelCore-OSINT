@@ -61,6 +61,21 @@ def build_entity_graph(scan_data: Dict[str, Any]) -> Dict[str, List[Dict[str, An
         _add_node(ip_id, ip, "ip")
         _add_edge(root_id, ip_id, "resolves_to")
 
+    ks = scan_data.get("knowledge_sources") or {}
+    if isinstance(ks, dict) and ks.get("ip"):
+        ks_ip = ks["ip"]
+        ks_ip_id = f"ip:{ks_ip}"
+        _add_node(ks_ip_id, ks_ip, "ip")
+        if ks_ip_id != root_id:
+            _add_edge(root_id, ks_ip_id, "resolves_to")
+        ks_asn = ks.get("asn")
+        if ks_asn:
+            pdb_name = (ks.get("peeringdb") or {}).get("name") or ""
+            asn_lbl = f"{ks_asn} ({pdb_name[:24]})".strip() if pdb_name else ks_asn
+            asn_id = f"asn:{ks_asn}"
+            _add_node(asn_id, asn_lbl, "asn")
+            _add_edge(ks_ip_id, asn_id, "announced_by")
+
     # Subdomains from certificate, dns_enum, or subdomain_takeover
     certs = scan_data.get("certificate") or scan_data.get("certificates") or {}
     subdomains: List[str] = []

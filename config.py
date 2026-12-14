@@ -68,6 +68,7 @@ class ScanConfig:
     enable_cloud_buckets: bool = True        # AWS S3 / Azure Blob / GCP bucket discovery
     enable_js_endpoints: bool = True         # JS bundle API route & secret scanner
     enable_bgp_asn: bool = True              # BGP prefix & ASN network intelligence
+    enable_knowledge_sources: bool = True    # Zero-key public feeds (InternetDB, RIPEstat, GreyNoise, DShield, PeeringDB)
 
 @dataclass
 class CrawlerConfig:
@@ -156,12 +157,36 @@ class Config:
 
     @staticmethod
     def load_from_file(config_file: str = 'config.json') -> 'Config':
-        """Load configuration from JSON file"""
+        """Load configuration from JSON file."""
+        section_types = {
+            'api': APIConfig,
+            'scan': ScanConfig,
+            'cache': CacheConfig,
+            'logging': LoggingConfig,
+            'database': DatabaseConfig,
+            'report': ReportConfig,
+            'crawler': CrawlerConfig,
+            'credential': CredentialConfig,
+            'gov_data': GovDataConfig,
+        }
         if os.path.exists(config_file):
             try:
-                with open(config_file, 'r') as f:
-                    config_dict = json.load(f)
-                    return Config(**config_dict)
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    kwargs: Dict[str, Any] = {}
+                    for key, cls in section_types.items():
+                        val = raw.get(key)
+                        if isinstance(val, dict):
+                            valid_fields = cls.__dataclass_fields__
+                            kwargs[key] = cls(**{k: v for k, v in val.items() if k in valid_fields})
+                        else:
+                            kwargs[key] = cls()
+                    if 'env' in raw:
+                        kwargs['env'] = raw['env']
+                    if 'debug' in raw:
+                        kwargs['debug'] = bool(raw['debug'])
+                    return Config(**kwargs)
             except Exception:
                 pass
         return Config(

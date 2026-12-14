@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Calistoga&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="/static/css/console.css?v=11">
+  <link rel="stylesheet" href="/static/css/console.css?v=12">
 </head>
 <body>
 <div class="mobile-backdrop" id="mobileBackdrop" onclick="closeMobileDrawer()"></div>
@@ -45,7 +45,7 @@
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           <span class="hide-collapsed">OSINT Matrix</span>
         </div>
-        <span class="nav-badge hide-collapsed">22</span>
+        <span class="nav-badge hide-collapsed">23</span>
       </div>
 
       <div class="nav-section-label hide-collapsed">Archive &amp; Engine</div>
@@ -158,6 +158,7 @@
                 </optgroup>
                 <optgroup label="Threat, Identity &amp; Leaks">
                   <option value="threat_intel">Threat Intel (DNSBL / OTX / URLhaus)</option>
+                  <option value="knowledge">Knowledge Sources (InternetDB / RIPE / GreyNoise)</option>
                   <option value="email">Email Profile &amp; Breaches</option>
                   <option value="phone">Phone Number &amp; Carrier</option>
                   <option value="username">Username Social Enumeration</option>
@@ -292,6 +293,6 @@
 <!-- Toast Notifications -->
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="/static/js/console.js?v=11"></script>
+<script src="/static/js/console.js?v=12"></script>
 </body>
 </html>

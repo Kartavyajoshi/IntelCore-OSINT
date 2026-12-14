@@ -44,6 +44,7 @@ wrapper catalog.
 | `dns_security` | `dns_security` | `dns_security_analyzer.py` | SPF, DMARC, DKIM, CAA, MTA-STS, DNSSEC and a security grade; distinguishes absent records from failed lookups | yes | None |
 | `subdomain_takeover` | `takeover` | `subdomain_takeover_scanner.py` | Dangling CNAME chains and provider unclaimed-service fingerprints; verdicts `CONFIRMED`, `DANGLING`, `AT_RISK`, `NONE` | yes | None |
 | `threat_intel` | `threat_intel` | `threat_intel_lookup.py` | DNSBL/URIBL/SURBL, OTX, URLhaus, ThreatFox and AbuseIPDB with per-source verdicts `listed` / `clean` / `refused` / `unavailable` | yes | Optional `ABUSECH_AUTH_KEY`, `ABUSEIPDB_API_KEY` |
+| `knowledge_sources` | `knowledge` | `knowledge_sources.py` | Shodan InternetDB (passive ports/CVEs), RIPEstat (BGP/RPKI/abuse), GreyNoise Community, SANS DShield, PeeringDB and Tor DNSEL | yes | None |
 | `domain_intel` | `domain_intel` | `domain_intel.py` | RDAP registry data (registrar, dates, age, status, nameservers) and crt.sh CT subdomains | yes | None |
 | `port_scan` | `ports` | `network_scanner_free.py` | TCP connect scan and service detection; the CLI `module ports` path scans a fixed 18-port list with a 2 s timeout | no | None |
 | `waf_detection` | `waf` | `detect_waf.py` | WAF fingerprints from headers/cookies plus one provocation request | no | None |
