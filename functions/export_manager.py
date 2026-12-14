@@ -245,8 +245,11 @@ def export_markdown(scan_data: Dict[str, Any], output_path: Path) -> Path:
         "|----------|----------|------------|---------|--------|",
     ]
     if rows:
+        def _md_cell(val: Any) -> str:
+            return str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
         for cat, sev, conf, title, detail in rows:
-            lines.append(f"| {cat} | {sev} | {conf} | {title} | {detail} |")
+            lines.append(f"| {_md_cell(cat)} | {_md_cell(sev)} | {_md_cell(conf)} | {_md_cell(title)} | {_md_cell(detail)} |")
     else:
         lines.append("| Summary | INFO | - | No significant risk factors detected | - |")
 
@@ -344,7 +347,7 @@ def export_graph_html(scan_data: Dict[str, Any], output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     graph = build_entity_graph(scan_data)
     target = html.escape(str(scan_data.get("target", "unknown")))
-    graph_json = json.dumps(graph)
+    graph_json = json.dumps(graph).replace("</", "<\\/")
 
     page = f"""<!DOCTYPE html>
 <html lang="en">

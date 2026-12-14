@@ -277,6 +277,9 @@ def sources_status():
         {"id": "dshield", "name": "SANS ISC DShield", "scope": "IP Attack Reports & Threat Feeds", "auth": "Zero-Key", "status": "ONLINE"},
         {"id": "peeringdb", "name": "PeeringDB Network Registry", "scope": "ASN Network Type & Policy", "auth": "Zero-Key", "status": "ONLINE"},
         {"id": "tor_dnsel", "name": "Tor Project DNSEL", "scope": "IPv4 Active Tor Exit Relays", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "urlscan", "name": "urlscan.io Public Search", "scope": "Historical Web Captures & Verdicts", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "epss", "name": "FIRST.org EPSS", "scope": "CVE Exploitation Probability", "auth": "Zero-Key", "status": "ONLINE"},
+        {"id": "mitre_cve", "name": "MITRE CVE v5 API", "scope": "Official CVE Summaries", "auth": "Zero-Key", "status": "ONLINE"},
         {"id": "crt_sh", "name": "crt.sh + CertSpotter CT Logs", "scope": "Domain Certificate Transparency", "auth": "Zero-Key", "status": "ONLINE"},
         {"id": "rdap", "name": "RDAP Registry Lookup", "scope": "Domain / IP Ownership & Dates", "auth": "Zero-Key", "status": "ONLINE"},
         {"id": "cymru", "name": "Team Cymru IP-to-ASN", "scope": "IP / BGP Origin ASN", "auth": "Zero-Key", "status": "ONLINE"},
@@ -423,7 +426,7 @@ def start_scan():
     elif mode == "auto":
         total_est = 16
     else:
-        total_est = len(selected_modules) if selected_modules else (15 if mode == "free" else 20)
+        total_est = len(selected_modules) if selected_modules else (16 if mode == "free" else 21)
     with _JOBS_LOCK:
         _JOBS[job_id] = {
             "job_id": job_id,

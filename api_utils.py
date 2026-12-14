@@ -182,6 +182,10 @@ class ValidationUtils:
         
         domain = domain.strip().lower()
         domain = domain.replace('http://', '').replace('https://', '').split('/')[0]
+        if domain.startswith('[') and ']' in domain:
+            domain = domain[1:domain.index(']')]
+        elif domain.count(':') == 1:
+            domain = domain.split(':', 1)[0]
         
         # Check if it's an IP address first
         try:

@@ -14,9 +14,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "functions"))
 
 import cache_manager
+from api_utils import ValidationUtils
 from config import APIConfig, Config, ScanConfig
 from database import DatabaseManager
 from enhanced_executor import EnhancedExecutor, ModuleStatus
+from export_manager import export_graph_html, export_markdown
 from findings import build_findings
 from knowledge_sources import gather_knowledge_sources
 from web_app import _safe_slug, app
@@ -199,6 +201,27 @@ def test_knowledge_sources_mocked_and_findings():
             return Resp(200, {"data": {"abuse_contacts": ["abuse@example.net"]}})
         if "peeringdb.com" in url:
             return Resp(200, {"data": [{"name": "TestNet", "info_type": "Content", "policy_general": "Open"}]})
+        if "urlscan.io" in url:
+            return Resp(200, {
+                "total": 1,
+                "results": [{
+                    "page": {"url": "https://example.com/", "server": "nginx", "status": "200"},
+                    "task": {"url": "https://example.com/", "time": "2026-12-01T00:00:00Z"},
+                    "verdicts": {"overall": {"malicious": True, "score": 100}},
+                    "result": "https://urlscan.io/result/123/",
+                }],
+            })
+        if "api.first.org/data/v1/epss" in url:
+            return Resp(200, {"data": [{"cve": "CVE-2024-0001", "epss": "0.85", "percentile": "0.99"}]})
+        if "cveawg.mitre.org" in url:
+            return Resp(200, {
+                "containers": {
+                    "cna": {
+                        "title": "Remote Code Execution in Sample",
+                        "descriptions": [{"lang": "en", "value": "Critical flaw allowing RCE."}],
+                    }
+                }
+            })
         return Resp(404, {})
 
     with patch("knowledge_sources.socket.gethostbyname", side_effect=["1.1.1.1", socket.gaierror("nxdomain")]), \
@@ -210,10 +233,16 @@ def test_knowledge_sources_mocked_and_findings():
     assert ks["cves"] == ["CVE-2024-0001"]
     assert ks["rpki_status"] == "invalid"
     assert ks["peeringdb"]["name"] == "TestNet"
+    assert ks["urlscan"]["malicious_count"] == 1
+    assert ks["cve_details"][0]["epss"] == pytest.approx(0.85)
+    assert ks["cve_details"][0]["title"] == "Remote Code Execution in Sample"
 
     findings = build_findings({"knowledge_sources": ks})
     titles = [f["title"] for f in findings]
-    assert any("CVE-2024-0001" in f.get("detail", "") or "CVE" in f["title"] for f in findings)
+    cve_finding = next(f for f in findings if "CVE" in f["title"])
+    assert cve_finding["severity"] == "CRITICAL"
+    assert "85.00%" in cve_finding["detail"]
+    assert any("urlscan.io" in t for t in titles)
     assert any("GreyNoise" in t for t in titles)
     assert any("RPKI" in t for t in titles)
     assert any("DShield" in t for t in titles)
@@ -221,4 +250,30 @@ def test_knowledge_sources_mocked_and_findings():
     client = app.test_client()
     src = client.get("/api/sources").get_json()
     assert len(src["sources"]) == 10
-    assert len(src["knowledge_sources"]) >= 6
+    assert len(src["knowledge_sources"]) >= 9
+
+
+def test_validation_port_and_export_escaping(tmp_path: Path):
+    ok, norm = ValidationUtils.validate_domain("https://example.com:8443/login")
+    assert ok is True
+    assert norm == "example.com"
+
+    sample = {
+        "target": "example.com",
+        "findings": [{
+            "category": "test",
+            "severity": "LOW",
+            "confidence": "high",
+            "title": "Header | Pipe",
+            "detail": "Line1\nLine2 | </script><script>alert(1)</script>",
+        }],
+        "js_endpoints": {"endpoints": ["</script><img src=x>"]},
+    }
+    md_path = export_markdown(sample, tmp_path / "escaped.md")
+    md_text = md_path.read_text(encoding="utf-8")
+    assert "Header \\| Pipe" in md_text
+
+    html_path = export_graph_html(sample, tmp_path / "escaped.html")
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "<\\/script>" in html_text
+    assert "</script><img" not in html_text

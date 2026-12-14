@@ -58,7 +58,10 @@ clears the case work, while the scans remain in the database and can be reloaded
 |---|---|
 | `Enter` in the target field | Run the selected profile |
 | `Ctrl` + `K` | Command palette: jump to a view, switch tab, or investigate a new target |
-| `Esc` | Close the palette or a modal |
+| `j` / `k` in Triage | Move focus down / up across findings |
+| `o` / `a` / `f` / `x` in Triage | Mark focused finding Open / Acknowledged / Follow-up / False positive |
+| `n` in Triage | Focus the Case Notebook note composer (`Ctrl` + `Enter` saves) |
+| `Esc` | Close the palette, report modal, or module picker |
 
 ## Multi-target work
 

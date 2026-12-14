@@ -1700,6 +1700,8 @@ svg { display: block; }
   white-space: nowrap;
 }
 .ioc:hover { color: var(--fg); border-color: var(--line-3); }
+.notebook-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.notebook-actions .btn { flex: 1; min-width: 78px; }
 
 
 /* ── Case header ───────────────────────────────────────────────────────── */
@@ -1841,6 +1843,7 @@ svg { display: block; }
   transition: border-color 0.13s ease, background 0.13s ease;
 }
 .triage-card:hover { background: var(--panel-2); border-color: var(--line-2); border-left-color: var(--fg-dim); }
+.triage-card.is-focused { box-shadow: 0 0 0 1px var(--fg-dim); background: var(--panel-2); }
 .triage-card[data-sev="CRITICAL"] { border-left-color: var(--sev-critical); }
 .triage-card[data-sev="HIGH"] { border-left-color: var(--sev-high); }
 .triage-card[data-sev="MEDIUM"] { border-left-color: var(--sev-medium); }

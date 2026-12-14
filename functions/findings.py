@@ -290,11 +290,29 @@ def build_findings(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     if isinstance(ks, dict) and ks:
         cves = ks.get("cves") or []
         if cves:
-            _add(findings, category="knowledge_sources", severity="HIGH", confidence="medium",
+            cve_details = ks.get("cve_details") or []
+            epss_scores = [d.get("epss") for d in cve_details if isinstance(d.get("epss"), (int, float))]
+            top_epss = max(epss_scores) if epss_scores else 0.0
+            sev = "CRITICAL" if top_epss >= 0.5 else "HIGH"
+            top_detail = next((d for d in cve_details if d.get("description") or d.get("title")), {})
+            detail_parts = [", ".join(str(c) for c in cves[:8])]
+            if top_epss > 0:
+                detail_parts.append(f"max EPSS {top_epss:.2%}")
+            if top_detail.get("title") or top_detail.get("description"):
+                detail_parts.append(str(top_detail.get("title") or top_detail.get("description"))[:140])
+            _add(findings, category="knowledge_sources", severity=sev, confidence="medium",
                  title=f"Shodan InternetDB lists {len(cves)} CVE(s) on {ks.get('ip') or ks.get('target')}",
-                 detail=", ".join(str(c) for c in cves[:8]),
+                 detail=" · ".join(detail_parts),
                  evidence=[str(c) for c in cves[:8]],
                  source="knowledge_sources:internetdb")
+        urlscan = ks.get("urlscan") or {}
+        if (urlscan.get("malicious_count") or 0) > 0:
+            mal_scans = [s for s in (urlscan.get("scans") or []) if s.get("malicious")]
+            _add(findings, category="knowledge_sources", severity="HIGH", confidence="high",
+                 title=f"urlscan.io flagged {urlscan['malicious_count']} malicious historical capture(s)",
+                 detail=str((mal_scans[0] or {}).get("url") or ks.get("target") or ""),
+                 evidence=[s.get("result") or s.get("url") for s in mal_scans[:4] if s.get("result") or s.get("url")],
+                 source="knowledge_sources:urlscan")
         idb_tags = [str(t).lower() for t in (ks.get("tags") or [])]
         if any(t in idb_tags for t in ("compromised", "malware", "doublepulsar", "self-signed")):
             _add(findings, category="knowledge_sources", severity="HIGH", confidence="medium",

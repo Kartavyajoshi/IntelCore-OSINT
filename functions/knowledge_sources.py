@@ -8,7 +8,9 @@ without touching the target's servers directly:
 3. GreyNoise Community(api.greynoise.io)         — scanner noise vs RIOT benign vs malicious
 4. SANS ISC DShield   (isc.sans.edu)             — IP attack reports and target counts
 5. PeeringDB          (peeringdb.com)            — ASN network type, peering policy, website
-6. Tor Exit List      (dnsel.torproject.org)     — DNS check for active Tor exit relays
+7. urlscan.io Search  (urlscan.io)              — historical web scans, titles, verdicts
+8. FIRST.org EPSS     (api.first.org)            — exploit probability & percentile for CVEs
+9. MITRE CVE v5       (cveawg.mitre.org)         — official vulnerability summaries for top CVEs
 """
 
 from __future__ import annotations
@@ -309,6 +311,150 @@ def check_tor_exit_node(ip: str) -> Dict[str, Any]:
     return out
 
 
+def fetch_urlscan_public(target: str, kind: str, timeout: int = _TIMEOUT) -> Dict[str, Any]:
+    """Query urlscan.io's unauthenticated public search index for historical scans."""
+    out: Dict[str, Any] = {
+        "source": "urlscan.io Public Search",
+        "status": "unavailable",
+        "total": 0,
+        "malicious_count": 0,
+        "scans": [],
+        "error": None,
+    }
+    q = f"ip:{target}" if kind == "ip" else f"domain:{target}"
+    try:
+        resp = requests.get(
+            "https://urlscan.io/api/v1/search/",
+            params={"q": q, "size": 5},
+            headers=_UA,
+            timeout=timeout,
+        )
+        if resp.status_code == 429:
+            out["status"] = "rate_limited"
+            out["error"] = "HTTP 429 rate limited"
+            return out
+        if resp.status_code != 200:
+            out["error"] = f"HTTP {resp.status_code}"
+            return out
+        data = resp.json() or {}
+        rows = data.get("results") or []
+        out["total"] = int(data.get("total") or len(rows))
+        scans = []
+        mal_cnt = 0
+        for r in rows[:5]:
+            page = r.get("page") or {}
+            task = r.get("task") or {}
+            verdicts = (r.get("verdicts") or {}).get("overall") or {}
+            is_mal = bool(verdicts.get("malicious"))
+            if is_mal:
+                mal_cnt += 1
+            scans.append({
+                "url": page.get("url") or task.get("url"),
+                "ip": page.get("ip"),
+                "server": page.get("server"),
+                "title": page.get("title"),
+                "status": page.get("status"),
+                "time": task.get("time"),
+                "malicious": is_mal,
+                "score": verdicts.get("score", 0),
+                "result": r.get("result"),
+                "screenshot": r.get("screenshot"),
+            })
+        out["scans"] = scans
+        out["malicious_count"] = mal_cnt
+        out["status"] = "ok" if scans else "empty"
+    except requests.RequestException as exc:
+        out["error"] = str(exc)
+    except (ValueError, TypeError):
+        out["error"] = "invalid JSON"
+    return out
+
+
+def fetch_epss_scores(cves: List[str], timeout: int = _TIMEOUT) -> Dict[str, Any]:
+    """Query FIRST.org's zero-key EPSS API for CVE exploitation probabilities."""
+    out: Dict[str, Any] = {
+        "source": "FIRST.org EPSS",
+        "status": "unavailable",
+        "scores": {},
+        "error": None,
+    }
+    clean = [str(c).strip().upper() for c in cves[:20] if str(c).strip().upper().startswith("CVE-")]
+    if not clean:
+        out["status"] = "empty"
+        return out
+    try:
+        resp = requests.get(
+            "https://api.first.org/data/v1/epss",
+            params={"cve": ",".join(clean)},
+            headers=_UA,
+            timeout=timeout,
+        )
+        if resp.status_code == 429:
+            out["status"] = "rate_limited"
+            out["error"] = "HTTP 429 rate limited"
+            return out
+        if resp.status_code != 200:
+            out["error"] = f"HTTP {resp.status_code}"
+            return out
+        rows = (resp.json() or {}).get("data") or []
+        scores: Dict[str, Dict[str, float]] = {}
+        for row in rows:
+            cid = str(row.get("cve") or "").upper()
+            if cid:
+                scores[cid] = {
+                    "epss": round(float(row.get("epss") or 0.0), 4),
+                    "percentile": round(float(row.get("percentile") or 0.0), 4),
+                }
+        out["scores"] = scores
+        out["status"] = "ok" if scores else "empty"
+    except requests.RequestException as exc:
+        out["error"] = str(exc)
+    except (ValueError, TypeError):
+        out["error"] = "invalid JSON"
+    return out
+
+
+def fetch_mitre_cve_summary(cve_id: str, timeout: int = _TIMEOUT) -> Dict[str, Any]:
+    """Query MITRE's official CVE v5 JSON API for vulnerability description."""
+    out: Dict[str, Any] = {
+        "source": "MITRE CVE v5",
+        "status": "unavailable",
+        "cve": cve_id,
+        "title": None,
+        "description": None,
+        "error": None,
+    }
+    try:
+        resp = requests.get(
+            f"https://cveawg.mitre.org/api/cve/{cve_id}",
+            headers=_UA,
+            timeout=timeout,
+        )
+        if resp.status_code == 404:
+            out["status"] = "empty"
+            return out
+        if resp.status_code == 429:
+            out["status"] = "rate_limited"
+            out["error"] = "HTTP 429 rate limited"
+            return out
+        if resp.status_code != 200:
+            out["error"] = f"HTTP {resp.status_code}"
+            return out
+        cna = ((resp.json() or {}).get("containers") or {}).get("cna") or {}
+        out["title"] = cna.get("title")
+        descs = cna.get("descriptions") or []
+        en = next((d.get("value") for d in descs if isinstance(d, dict) and str(d.get("lang", "")).startswith("en")), None)
+        if not en and descs and isinstance(descs[0], dict):
+            en = descs[0].get("value")
+        out["description"] = (en or "")[:320] or None
+        out["status"] = "ok" if (out["title"] or out["description"]) else "empty"
+    except requests.RequestException as exc:
+        out["error"] = str(exc)
+    except (ValueError, TypeError):
+        out["error"] = "invalid JSON"
+    return out
+
+
 def gather_knowledge_sources(target: str) -> Dict[str, Any]:
     """Collect intelligence across zero-key public OSINT knowledge sources."""
     started = time.monotonic()
@@ -330,6 +476,9 @@ def gather_knowledge_sources(target: str) -> Dict[str, Any]:
         "ripestat": {},
         "peeringdb": {},
         "tor_exit": {},
+        "urlscan": {},
+        "epss": {},
+        "cve_details": [],
         "passive_ports": [],
         "cves": [],
         "cpes": [],
@@ -340,13 +489,14 @@ def gather_knowledge_sources(target: str) -> Dict[str, Any]:
         "elapsed_seconds": 0.0,
     }
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         f_idb = pool.submit(fetch_shodan_internetdb, ip) if ip else None
         f_gn = pool.submit(fetch_greynoise_community, ip) if ip else None
         f_ds = pool.submit(fetch_sans_dshield, ip) if ip else None
         f_ripe = pool.submit(fetch_ripestat, ip or info["target"]) if (ip or asn_num) else None
         f_tor = pool.submit(check_tor_exit_node, ip) if ip else None
         f_pdb = pool.submit(fetch_peeringdb_asn, asn_num) if asn_num else None
+        f_us = pool.submit(fetch_urlscan_public, info["target"], info["kind"]) if info["kind"] in ("domain", "ip") else None
 
         if f_idb:
             results["internetdb"] = f_idb.result()
@@ -365,6 +515,8 @@ def gather_knowledge_sources(target: str) -> Dict[str, Any]:
             results["peeringdb"] = f_pdb.result()
         elif asn_num:
             results["peeringdb"] = fetch_peeringdb_asn(asn_num)
+        if f_us:
+            results["urlscan"] = f_us.result()
 
     idb = results["internetdb"]
     results["passive_ports"] = list(idb.get("ports") or [])
@@ -374,10 +526,42 @@ def gather_knowledge_sources(target: str) -> Dict[str, Any]:
     results["abuse_contacts"] = list((results["ripestat"] or {}).get("abuse_contacts") or [])
     results["rpki_status"] = (results["ripestat"] or {}).get("rpki_status")
 
-    source_keys = ("internetdb", "greynoise", "dshield", "ripestat", "peeringdb", "tor_exit")
+    mitre_status = "skipped"
+    if results["cves"]:
+        epss_res = fetch_epss_scores(results["cves"])
+        results["epss"] = epss_res
+        score_map = epss_res.get("scores") or {}
+        ranked_cves = sorted(
+            results["cves"],
+            key=lambda c: (score_map.get(c.upper(), {}).get("epss", -1.0), c),
+            reverse=True,
+        )
+        results["cves"] = ranked_cves
+        top_cves = ranked_cves[:2]
+        mitre_summaries: Dict[str, Dict[str, Any]] = {}
+        with ThreadPoolExecutor(max_workers=2) as mpool:
+            futs = {cid: mpool.submit(fetch_mitre_cve_summary, cid) for cid in top_cves}
+            for cid, fut in futs.items():
+                mitre_summaries[cid] = fut.result()
+        if mitre_summaries:
+            statuses = [v.get("status") for v in mitre_summaries.values()]
+            mitre_status = "ok" if "ok" in statuses else (statuses[0] or "unavailable")
+        results["cve_details"] = [
+            {
+                "cve": cid,
+                "epss": score_map.get(cid.upper(), {}).get("epss"),
+                "percentile": score_map.get(cid.upper(), {}).get("percentile"),
+                "title": (mitre_summaries.get(cid) or {}).get("title"),
+                "description": (mitre_summaries.get(cid) or {}).get("description"),
+            }
+            for cid in ranked_cves[:10]
+        ]
+
+    source_keys = ("internetdb", "greynoise", "dshield", "ripestat", "peeringdb", "tor_exit", "urlscan", "epss")
     results["source_statuses"] = {
         k: (results[k].get("status", "unavailable") if results[k] else "skipped")
         for k in source_keys
     }
+    results["source_statuses"]["mitre_cve"] = mitre_status
     results["elapsed_seconds"] = round(time.monotonic() - started, 2)
     return results

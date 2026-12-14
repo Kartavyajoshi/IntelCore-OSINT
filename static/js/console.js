@@ -56,6 +56,7 @@
       dispFilter: "ALL",
       findingQuery: "",
       selectedFindingIdx: 0,
+      triageFocusIdx: 0,
       selectedNodeId: null,
       graphHiddenTypes: [],
       graphSearch: "",
@@ -661,7 +662,8 @@
         dns_enum: "Restrict AXFR to trusted secondaries; publish SPF/DMARC.",
         domain_intel: "Review registration age and expiry with the registrar.",
         metadata: "Strip EXIF/GPS metadata from published files.",
-        waf: "Front the origin with a WAF and restrict direct origin access."
+        waf: "Front the origin with a WAF and restrict direct origin access.",
+        knowledge_sources: "Patch prioritized CVEs, verify RPKI ROAs, and investigate flagged IP/URL reputation."
       };
       results.findings.forEach(f => {
         const cat = String(f.category || "finding").toLowerCase();
@@ -1352,13 +1354,18 @@
             <div class="panel-body">
               <table class="kv-table">
                 <tr><td>Shodan InternetDB Ports</td><td class="mono">${escHtml((a.knowledge.passive_ports || []).join(", ") || "None observed")}</td></tr>
-                <tr><td>Known CVEs (InternetDB)</td><td class="mono">${escHtml((a.knowledge.cves || []).join(", ") || "None listed")}</td></tr>
+                <tr><td>Known CVEs (EPSS-ranked)</td><td class="mono">${(a.knowledge.cve_details && a.knowledge.cve_details.length)
+                  ? a.knowledge.cve_details.slice(0, 6).map(c => `${escHtml(c.cve)}${typeof c.epss === "number" ? ` (${(c.epss * 100).toFixed(1)}%)` : ""}`).join(", ")
+                  : escHtml((a.knowledge.cves || []).join(", ") || "None listed")}</td></tr>
                 <tr><td>GreyNoise Community</td><td>${escHtml((a.knowledge.greynoise || {}).classification || "unknown")}${(a.knowledge.greynoise || {}).riot ? " · RIOT Benign" : ""}${(a.knowledge.greynoise || {}).noise ? " · Scanner Noise" : ""}</td></tr>
                 <tr><td>SANS ISC DShield</td><td class="mono">${(a.knowledge.dshield || {}).attacks ?? 0} attacks · ${(a.knowledge.dshield || {}).count ?? 0} targets</td></tr>
                 <tr><td>RIPEstat RPKI ROA</td><td>${sevBadge(a.knowledge.rpki_status === "valid" ? "SAFE" : a.knowledge.rpki_status === "invalid" ? "HIGH" : "LOW")} <span class="mono">${escHtml(a.knowledge.rpki_status || "unknown")}</span></td></tr>
                 <tr><td>PeeringDB Network</td><td>${escHtml((a.knowledge.peeringdb || {}).name || "—")} (${escHtml((a.knowledge.peeringdb || {}).info_type || "—")})</td></tr>
                 <tr><td>Abuse Contacts</td><td class="mono">${escHtml((a.knowledge.abuse_contacts || []).join(", ") || "—")}</td></tr>
                 <tr><td>Tor Exit Relay</td><td>${(a.knowledge.tor_exit || {}).is_tor_exit ? sevBadge("MEDIUM") : sevBadge("SAFE")} <span class="mono">${(a.knowledge.tor_exit || {}).is_tor_exit ? "Active Exit" : "No"}</span></td></tr>
+                <tr><td>urlscan.io Captures</td><td>${(a.knowledge.urlscan && (a.knowledge.urlscan.scans || []).length)
+                  ? a.knowledge.urlscan.scans.slice(0, 3).map(s => `<a class="pivot-link" href="${escHtml(s.result || s.url || "#")}" target="_blank" rel="noopener noreferrer">${escHtml(s.server || s.status || "scan")}${s.malicious ? " [MAL]" : ""} ↗</a>`).join(" ")
+                  : `<span class="mono" style="color:var(--muted-fg);">None observed</span>`}</td></tr>
               </table>
             </div>
           </div>` : ""}
@@ -1503,20 +1510,12 @@
       </section>`;
   }
 
-  /* ─── Triage: the analyst's queue, ranked by severity ─── */
-  function renderTriageSubTab(tab, pane) {
-    const { rec } = caseFor(tab.target);
+  function getTriageFiltered(tab, rec) {
     const findings = tab.findings || [];
     const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, SAFE: 4 };
-    const counts = { ALL: findings.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, SAFE: 0 };
-    findings.forEach(f => { if (counts[f.sev] !== undefined) counts[f.sev]++; });
-
-    const dispCount = { open: 0, ack: 0, follow: 0, fp: 0 };
-    findings.forEach((f, i) => { dispCount[dispositionOf(rec, f, i)]++; });
-
     const q = (tab.findingQuery || "").toLowerCase();
     const df = tab.dispFilter || "ALL";
-    const filtered = findings
+    return findings
       .map((f, idx) => ({ f, idx, disp: dispositionOf(rec, f, idx) }))
       .filter(({ f, disp }) =>
         (tab.sevFilter === "ALL" || f.sev === tab.sevFilter) &&
@@ -1524,6 +1523,21 @@
         (!q || f.title.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q) || (f.desc || "").toLowerCase().includes(q))
       )
       .sort((a, b) => (order[a.f.sev] ?? 9) - (order[b.f.sev] ?? 9) || String(a.f.title).localeCompare(String(b.f.title)));
+  }
+
+  /* ─── Triage: the analyst's queue, ranked by severity ─── */
+  function renderTriageSubTab(tab, pane) {
+    const { rec } = caseFor(tab.target);
+    const findings = tab.findings || [];
+    const counts = { ALL: findings.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, SAFE: 0 };
+    findings.forEach(f => { if (counts[f.sev] !== undefined) counts[f.sev]++; });
+
+    const dispCount = { open: 0, ack: 0, follow: 0, fp: 0 };
+    findings.forEach((f, i) => { dispCount[dispositionOf(rec, f, i)]++; });
+
+    const df = tab.dispFilter || "ALL";
+    const filtered = getTriageFiltered(tab, rec);
+    tab.triageFocusIdx = Math.max(0, Math.min(tab.triageFocusIdx || 0, Math.max(0, filtered.length - 1)));
 
     const dispPills = [["ALL", "All"], ...DISPOSITIONS].map(([k, lbl]) =>
       `<button class="pill-btn ${df === k ? "active" : ""}" onclick="setDispFilter('${k}')">${lbl}</button>`
@@ -1545,13 +1559,14 @@
         </div>
       </div>`;
 
-    const cards = filtered.map(({ f, idx }) => {
+    const cards = filtered.map(({ f, idx }, pos) => {
       const disp = dispositionOf(rec, f, idx);
       const ev = f.evidence && typeof f.evidence === "object" ? f.evidence : {};
       const evList = Array.isArray(ev.evidence) ? ev.evidence.filter(Boolean) : [];
       const dispLabel = (DISPOSITIONS.find(([k]) => k === disp) || ["", "Open"])[1];
+      const focusedCls = pos === tab.triageFocusIdx ? "is-focused" : "";
       return `
-        <article class="triage-card" data-sev="${escHtml(f.sev)}">
+        <article class="triage-card ${focusedCls}" data-sev="${escHtml(f.sev)}" data-triage-pos="${pos}">
           <div class="triage-card-head">
             <span class="badge badge-${String(f.sev).toLowerCase()}">${escHtml(f.sev)}</span>
             <h3 class="triage-title">${escHtml(f.title)}</h3>
@@ -1691,6 +1706,14 @@
         <div class="ioc-list">
           ${iocs.length ? iocs.map(x => `<button class="ioc" data-ioc="${escHtml(x)}" onclick="copyText(this.dataset.ioc)">${escHtml(x)}</button>`).join("") : `<p class="notebook-empty">No indicators extracted yet.</p>`}
         </div>
+      </div>
+      <div class="notebook-sec">
+        <div class="notebook-lbl">Case Handover</div>
+        <div class="notebook-actions">
+          <button class="btn btn-outline btn-xs" onclick="exportCaseBundle()">Export Case</button>
+          <label class="btn btn-outline btn-xs" style="cursor:pointer;">Import<input type="file" accept="application/json,.json" style="display:none" onchange="importCaseBundle(this)" /></label>
+          <button class="btn btn-ghost btn-xs" onclick="resetCaseFile()">Reset</button>
+        </div>
       </div>`;
   }
 
@@ -1766,6 +1789,67 @@
     const text = [...rail.querySelectorAll(".ioc")].map(b => b.dataset.ioc).join("\n");
     if (!text) { showToast("No indicators to copy"); return; }
     window.copyText(text);
+  };
+
+  window.exportCaseBundle = () => {
+    const tab = getActiveTab();
+    const { key, rec } = caseFor(tab.target);
+    const payload = {
+      schema: "intelcore_case_v1",
+      target: tab.target || key,
+      exportedAt: new Date().toISOString(),
+      case: rec
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(tab.target || "case").replace(/[^a-z0-9._-]+/gi, "_")}_case.json`;
+    a.click();
+    showToast("Case bundle exported.");
+  };
+
+  window.importCaseBundle = input => {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result || "{}"));
+        const rec = data.case || data;
+        if (!rec || typeof rec !== "object" || (!Array.isArray(rec.notes) && !rec.dispositions && !rec.status)) {
+          throw new Error("Invalid case bundle");
+        }
+        const tab = getActiveTab();
+        const targetName = tab.target || data.target || "untitled";
+        const cases = loadCases();
+        const key = caseKeyFor(targetName);
+        cases[key] = {
+          status: CASE_STATUS[rec.status] ? rec.status : "new",
+          notes: Array.isArray(rec.notes) ? rec.notes : [],
+          dispositions: rec.dispositions && typeof rec.dispositions === "object" ? rec.dispositions : {},
+          audit: Array.isArray(rec.audit) ? rec.audit : [],
+          updatedAt: Date.now()
+        };
+        auditCase(cases[key], "status", "Imported case bundle");
+        saveCases(cases);
+        renderWorkbench();
+        showToast("Case bundle imported.", "var(--sev-safe)");
+      } catch (err) {
+        showToast(`Import failed: ${err.message}`, "var(--sev-critical)");
+      } finally {
+        input.value = "";
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  window.resetCaseFile = () => {
+    const tab = getActiveTab();
+    const cases = loadCases();
+    delete cases[caseKeyFor(tab.target)];
+    saveCases(cases);
+    renderWorkbench();
+    showToast("Case file reset.");
   };
 
   window.copyText = text => {
@@ -2425,6 +2509,38 @@
       else if (getActiveTab().pickerOpen) {
         getActiveTab().pickerOpen = false;
         renderModulePicker(getActiveTab());
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      const tag = (e.target && e.target.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable)) return;
+      if (STATE.activeModule !== "workbench") return;
+      const tab = getActiveTab();
+      if (tab.subTab !== "triage") return;
+      const key = e.key.toLowerCase();
+      const { rec } = caseFor(tab.target);
+      const filtered = getTriageFiltered(tab, rec);
+      if (key === "j" || key === "k") {
+        if (!filtered.length) return;
+        e.preventDefault();
+        tab.triageFocusIdx = key === "j"
+          ? Math.min(filtered.length - 1, (tab.triageFocusIdx || 0) + 1)
+          : Math.max(0, (tab.triageFocusIdx || 0) - 1);
+        renderSubTabContent(tab);
+        const card = document.querySelector(`.triage-card[data-triage-pos="${tab.triageFocusIdx}"]`);
+        if (card) card.scrollIntoView({ block: "nearest" });
+      } else if (["o", "a", "f", "x"].includes(key)) {
+        const entry = filtered[tab.triageFocusIdx || 0];
+        if (!entry) return;
+        e.preventDefault();
+        const map = { o: "open", a: "ack", f: "follow", x: "fp" };
+        window.setDisposition(entry.idx, map[key]);
+      } else if (key === "n") {
+        e.preventDefault();
+        STATE.notebookOpen = true;
+        try { localStorage.setItem("intelcore_notebook_open", "1"); } catch {}
+        renderNotebook(tab);
+        const inp = document.getElementById("noteInput");
+        if (inp) inp.focus();
       }
     }
   });
